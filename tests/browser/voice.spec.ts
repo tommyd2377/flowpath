@@ -495,10 +495,12 @@ test('mobile layout, footer links, and reduced motion stay usable', async ({ pag
   await expect(title).toHaveText('FlowPath News');
   const logoBounds = (await logo.boundingBox())!;
   const titleBounds = (await title.boundingBox())!;
+  const newsBounds = (await title.locator('.wordmark-news').boundingBox())!;
   const waveBounds = (await page.locator('.wave-control').boundingBox())!;
   expect(Math.abs(titleBounds.x + titleBounds.width / 2 - (logoBounds.x + logoBounds.width / 2))).toBeLessThan(1);
   expect(titleBounds.y).toBeGreaterThan(logoBounds.y + logoBounds.height);
-  expect(titleBounds.y + titleBounds.height).toBeLessThan(waveBounds.y);
+  expect(newsBounds.y).toBeGreaterThan(titleBounds.y);
+  expect(newsBounds.y + newsBounds.height).toBeLessThan(waveBounds.y);
   await expect(page.getByRole('button', { name: 'Start conversation' })).toBeVisible();
   await expect(page.getByRole('navigation')).toBeVisible();
   await expect(page.getByRole('link')).toHaveCount(5);

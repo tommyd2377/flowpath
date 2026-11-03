@@ -37,10 +37,10 @@ a { color: inherit; }
 }
 .voice-stage { position: sticky; top: 0; z-index: 20; width: calc(100% + 56px); padding: calc(25px - var(--exploration-progress) * 7px) 28px 12px; background: linear-gradient(#101218 82%, #101218f5); border-bottom: 1px solid #28365370; }
 .voice-stage .wordmark { justify-content: center; }
-.wordmark { display: flex; flex-direction: column; align-items: center; gap: 7px; flex: none; }
-.wordmark-logo { display: block; width: clamp(32px, 12svh, 54px); height: auto; border-radius: 22%; }
-.wordmark-title { font: 600 clamp(18px, 5svh, 22px)/1.2 Manrope, system-ui, sans-serif; }
-.wordmark-news { color: #9bb4ff; }
+.wordmark { display: flex; flex-direction: column; align-items: center; gap: 5px; flex: none; }
+.wordmark-logo { display: block; width: clamp(30px, 10svh, 44px); height: auto; border-radius: 22%; }
+.wordmark-title { text-align: center; font: 600 clamp(18px, 5svh, 22px)/1.1 Manrope, system-ui, sans-serif; }
+.wordmark-news { display: block; margin-top: 3px; color: #9bb4ff; font-size: .65em; letter-spacing: .08em; }
 .conversation { width: 100%; display: flex; flex-direction: column; justify-content: center; align-items: center; padding: 3px 0 10px; }
 .wave-control {
   position: relative;
