@@ -1,6 +1,7 @@
 'use client';
 
 import Image from 'next/image';
+import storyStack from '@/app/apple-icon.png';
 import DemoCodeGate from './DemoCodeGate';
 import { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
@@ -131,8 +132,8 @@ export default function VoiceExperience() {
       transition={{ ...revealTransition, duration: reducedMotion ? 0 : 0.52, '--opening-progress': { ...revealTransition, duration: reducedMotion ? 0 : 1.25 } }}>
       <div className="voice-stage" ref={stage}>
       <motion.header className="wordmark" initial={false} animate={{ opacity: docked ? 0 : 1 }} transition={{ ...revealTransition, duration: reducedMotion ? 0 : 0.65 }}>
-        <Image className="wordmark-logo" src="/brand/flowpath-logo-full.png" alt="FlowPath" width={1536} height={1024} priority />
-        <span className="wordmark-news">News</span>
+        <Image className="wordmark-logo" src={storyStack} alt="" unoptimized preload />
+        <span className="wordmark-title">FlowPath <span className="wordmark-news">News</span></span>
       </motion.header>
       <section className="conversation" aria-label="Voice conversation">
         <button
