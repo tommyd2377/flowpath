@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import path from "node:path";
 
@@ -471,6 +472,37 @@ export class GenerationCacheRepository {
       );
       throw error;
     }
+  }
+
+  /** An atomic SQLite write shared by every hosted instance. Count all attempts
+   * until the end of their UTC month, including uncertain provider setup. */
+  async reserveNewsVoiceStart(input: {
+    month: number; day: number; visitor: string; now: number;
+    expiresAt: number; dayLimit: number; monthLimit: number;
+  }) {
+    await this.ready();
+    const month = `news-public-voice:v1:${input.month}:`;
+    const day = `${month}${input.day}:`;
+    const browser = `${day}${input.visitor}:`;
+    const result = await this.client.execute({
+      sql: `INSERT INTO generation_leases (cache_key, owner_token, lease_expires_at)
+      SELECT ?, 'start', ?
+      WHERE NOT EXISTS (
+        SELECT 1 FROM generation_leases WHERE cache_key >= ? AND cache_key < ? AND lease_expires_at > ?
+      ) AND (
+        SELECT COUNT(*) FROM generation_leases WHERE cache_key >= ? AND cache_key < ? AND lease_expires_at > ?
+      ) < ? AND (
+        SELECT COUNT(*) FROM generation_leases WHERE cache_key >= ? AND cache_key < ? AND lease_expires_at > ?
+      ) < ?`,
+      // All suffix characters are ASCII less than "~", preserving indexed prefix ranges.
+      args: [
+        browser + randomUUID(), input.expiresAt,
+        browser, browser + "~", input.now,
+        day, day + "~", input.now, input.dayLimit,
+        month, month + "~", input.now, input.monthLimit,
+      ],
+    });
+    return result.rowsAffected === 1;
   }
 
   async acquireLease(input: {

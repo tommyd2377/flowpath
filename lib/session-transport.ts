@@ -8,12 +8,36 @@ const operations: Record<string, string> = {
   '/api/session/screen': 'SCREEN', '/api/session/events': 'EVENTS',
 };
 
-export function createSessionTransport(options: {
+type SessionTransportOptions = {
   sessionId: string;
   installationId: string;
   onDisconnect: (reason?: 'session_limit') => void;
   hosted?: boolean;
-}): SessionTransport {
+};
+
+export function createPublicSessionTransport(options: SessionTransportOptions): SessionTransport {
+  if (!(options.hosted ?? process.env.NEXT_PUBLIC_VOICE_HOSTED === '1')) return createSessionTransport(options);
+  const controller = new AbortController();
+  let delegate: SessionTransport | undefined;
+  let setup: Promise<SessionTransport> | undefined;
+  return {
+    close() { controller.abort(); delegate?.close(); },
+    async fetch(path, init) {
+      if (controller.signal.aborted || init?.signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+      setup ??= (async () => {
+        const response = await fetch('/api/session/guest', {
+          method: 'POST', cache: 'no-store', credentials: 'same-origin', signal: controller.signal,
+        });
+        if (!response.ok) throw new Error('Public voice is temporarily unavailable. You can still explore a story without voice.');
+        controller.signal.throwIfAborted();
+        return delegate = createSessionTransport(options);
+      })();
+      return (await setup).fetch(path, init);
+    },
+  };
+}
+
+export function createSessionTransport(options: SessionTransportOptions): SessionTransport {
   if (!(options.hosted ?? process.env.NEXT_PUBLIC_VOICE_HOSTED === '1')) {
     return { fetch: (path, init) => fetch(path, init), close: () => {} };
   }

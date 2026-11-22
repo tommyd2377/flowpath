@@ -102,7 +102,7 @@ async function harness(t: TestContext, options: { durationMs?: number; lifetimeM
   const completions: Promise<void>[] = [];
   server.on('connection', socket => {
     const service = createSessionService({
-      hostedConnection: true, apiKey: () => 'fake-test-only', durationMs: options.durationMs ?? 60_000,
+      hostedConnection: true, admitHostedStart: async () => null, apiKey: () => 'fake-test-only', durationMs: options.durationMs ?? 60_000,
       fetch: async input => {
         const url = String(input); calls.push(url);
         if (url.endsWith('/hangup')) return new Response(null, { status: options.cleanupFails ? 500 : 200 });

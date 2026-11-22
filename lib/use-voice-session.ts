@@ -9,7 +9,7 @@ import { toStoryHeadline } from './story-contracts';
 import { readExplorationResponse } from './exploration-stream';
 import { ScreenRequestSchema } from './screen-contracts';
 import { handleScreenRequest, observeScreen } from './screen-client';
-import { createSessionTransport, type SessionTransport } from './session-transport';
+import { createPublicSessionTransport, type SessionTransport } from './session-transport';
 import { createStartupAudioGuard, needsStartupAudioGuard, monitorLiveAudio, waitForIce } from './gpt-live/browser';
 import { createLiveIdleTimer, liveIdleMessage } from './gpt-live/idle';
 
@@ -185,7 +185,7 @@ export function useVoiceSession() {
     const sessionId = crypto.randomUUID();
     const session: LiveSession = {
       id: sessionId,
-      transport: createSessionTransport({
+      transport: createPublicSessionTransport({
         sessionId, installationId: getInstallationId(),
         onDisconnect: reason => {
           if (reason === 'session_limit' && current.current === session) {

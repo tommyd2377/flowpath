@@ -32,7 +32,6 @@ async function clickStory(page: Page, index: number) {
 }
 
 test.beforeEach(async ({ page }) => {
-  await page.route('**/api/demo-access', route => route.fulfill({ json: { enabled: true, allowed: true } }));
   await page.route('**/api/session/screen', route => route.fulfill({ status: 204 }));
   await page.route('**/api/stories', (route) => route.fulfill({ json: catalog }));
   await page.route('**/api/exploration', (route) => {
@@ -2183,34 +2182,19 @@ test('speaking during a possibility walkthrough mutes stale guide audio while ke
 });
 
 for (const viewport of [{ width: 1440, height: 1000 }, { width: 390, height: 844 }]) {
-  test(`News code gate blocks microphone until correct entry, starts once and survives refresh at ${viewport.width}`, async ({ page }) => {
+  test(`News voice starts by tapping the waveform without a code at ${viewport.width}`, async ({ page }) => {
     await page.setViewportSize(viewport);
-    await page.unroute('**/api/demo-access');
     await fakeAudio(page);
     const calls = await mockSessions(page);
     await page.goto('/');
-    await expect(page.getByLabel('Demo code', { exact: true })).toBeVisible();
-    await page.getByRole('button', { name: 'Start conversation' }).click();
+    await expect(page.getByLabel('Demo code', { exact: true })).toHaveCount(0);
     expect(calls).toEqual([]); expect((await metrics(page)).microphoneCalls).toBe(0);
-    await page.getByLabel('Demo code', { exact: true }).fill('incorrect');
-    await page.getByRole('button', { name: 'Start conversation' }).click();
-    await expect(page.locator('#news-demo-error')).toContainText('incorrect');
-    expect(calls).toEqual([]); expect((await metrics(page)).microphoneCalls).toBe(0);
-    await page.screenshot({ path: `test-results/news-code-${viewport.width}.png` });
-    for (const code of ['NYC-1776', 'nyc-1776 ']) {
-      await page.getByLabel('Demo code', { exact: true }).fill(code);
-      await page.getByRole('button', { name: 'Start conversation' }).click();
-      await expect(page.locator('#news-demo-error')).toContainText('incorrect');
-      expect(calls).toEqual([]); expect((await metrics(page)).microphoneCalls).toBe(0);
-    }
-    await page.getByLabel('Demo code', { exact: true }).fill('nyc-1776');
     await page.getByRole('button', { name: 'Start conversation' }).click();
     await expect(page.locator('main')).toHaveClass(/phase-listening/);
     expect(calls).toEqual(['GET', 'POST']); expect((await metrics(page)).microphoneCalls).toBe(1);
     await page.getByRole('button', { name: 'End conversation' }).click();
     await page.reload();
-    await expect(page.getByText('Demo unlocked', { exact: true })).toBeAttached();
-    await expect(page.getByLabel('Demo code', { exact: true })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Start conversation' })).toBeEnabled();
     expect((await metrics(page)).microphoneCalls).toBe(0);
     expect(calls.filter(method => method === 'POST')).toHaveLength(1);
   });
