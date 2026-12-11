@@ -11,7 +11,7 @@ test('fixture HTTP routes share a saved exploration, enforce graph ownership, an
   const catalog = StoryCatalogResponseSchema.parse(await (await request.get('/api/stories')).json());
   expect(catalog.warning).toContain('Fixture');
   const installation = randomUUID();
-  const headers = { Origin: 'http://127.0.0.1:3210', 'X-Voice-Installation': installation };
+  const headers = { Origin: new URL(readiness.url()).origin, 'X-Voice-Installation': installation };
   const select = { type: 'select_story', storyId: catalog.items[0].id } as const;
   const act = async (action: ExplorationAction, headlineId = catalog.items[0].id) => {
     const response = await request.post('/api/exploration', { headers, data: { action, headlineId } });
@@ -52,10 +52,11 @@ test('fixture HTTP routes share a saved exploration, enforce graph ownership, an
 });
 
 test('fixture selection streams preview and checked research before the saved map, retaining JSON compatibility', async ({ request }) => {
-  expect(await (await request.get('/api/session')).json()).toEqual({ ready: false, reason: 'fixture' });
+  const readiness = await request.get('/api/session');
+  expect(await readiness.json()).toEqual({ ready: false, reason: 'fixture' });
   const catalog = StoryCatalogResponseSchema.parse(await (await request.get('/api/stories')).json());
   const story = catalog.items[2];
-  const headers = { Origin: 'http://127.0.0.1:3210', 'X-Voice-Installation': randomUUID(), Accept: 'application/x-ndjson' };
+  const headers = { Origin: new URL(readiness.url()).origin, 'X-Voice-Installation': randomUUID(), Accept: 'application/x-ndjson' };
   const selected = await request.post('/api/exploration', { headers, data: { action: { type: 'select_story', storyId: story.id } } });
   expect(selected.ok()).toBe(true);
   expect(selected.headers()['content-type']).toContain('application/x-ndjson');

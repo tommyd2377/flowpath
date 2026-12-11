@@ -25,11 +25,14 @@ export function needsStartupAudioGuard(device: Pick<Navigator, 'userAgent' | 'pl
   return /iPhone|iPad|iPod/.test(device.userAgent) || device.platform === 'MacIntel' && device.maxTouchPoints > 1;
 }
 /** Keep original capture/AEC running; only mute the cloned outgoing tracks. */
-export function createStartupAudioGuard(options: { stream: Pick<MediaStream, 'getAudioTracks'>; enabled: boolean; protectionMs?: number; debug?: boolean }) {
+export function createStartupAudioGuard(options: { stream: Pick<MediaStream, 'getAudioTracks'>; enabled: boolean; protectionMs?: number; debug?: boolean; onInputChange?: () => void }) {
   const tracks = options.stream.getAudioTracks().map(track => track.clone());
   let allowed = true, protectedInput = false, armed = false, played = false, disposed = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
-  const sync = () => tracks.forEach(track => { track.enabled = allowed && !protectedInput && !disposed; });
+  const sync = () => {
+    tracks.forEach(track => { track.enabled = allowed && !protectedInput && !disposed; });
+    options.onInputChange?.();
+  };
   const release = () => { clearTimeout(timer); protectedInput = false; sync(); };
   return {
     tracks,

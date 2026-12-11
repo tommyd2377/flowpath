@@ -212,7 +212,7 @@ async function mockSessions(page: Page, ready = true) {
   return calls;
 }
 
-test('an immediate voice restart waits for confirmed cleanup before requesting another connection', async ({ page }) => {
+test('canceling and restarting voice still waits for the pending hangup', async ({ page }) => {
   await fakeAudio(page);
   const calls = await mockSessions(page);
   let finishCleanup!: () => void;
@@ -228,6 +228,8 @@ test('an immediate voice restart waits for confirmed cleanup before requesting a
   await expect(page.locator('main')).toHaveClass(/phase-listening/);
   await page.getByRole('button', { name: 'End conversation' }).click();
   await expect.poll(() => closing).toBe(true);
+  await page.getByRole('button', { name: 'Start conversation' }).click();
+  await page.getByRole('button', { name: 'Cancel connection' }).click();
   await page.getByRole('button', { name: 'Start conversation' }).click();
   await expect(page.getByRole('button', { name: 'Cancel connection' })).toBeVisible();
   expect(calls).toEqual(['GET', 'POST', 'DELETE']);
@@ -540,7 +542,7 @@ test('invalid events are ignored and failed cleanup has an accurate message', as
   const errors: string[] = [];
   page.on('pageerror', (error) => errors.push(error.message));
   await fakeAudio(page);
-  await mockSessions(page);
+  const calls = await mockSessions(page);
   await page.route('**/api/session', async (route) => {
     if (route.request().method() === 'DELETE') await route.fulfill({ status: 502, json: { error: 'Could not close' } });
     else await route.fallback();
@@ -556,6 +558,11 @@ test('invalid events are ignored and failed cleanup has an accurate message', as
   await page.keyboard.press('Escape');
   await expect(page.locator('#voice-status')).toContainText('disconnection could not be confirmed');
   expect((await metrics(page)).stoppedTracks).toBe(1);
+  expect(calls).toEqual(['GET', 'POST']);
+  await page.getByRole('button', { name: 'Start conversation' }).click();
+  await expect(page.locator('main')).toHaveClass(/phase-listening/);
+  expect(calls).toEqual(['GET', 'POST', 'GET', 'POST']);
+  await page.getByRole('button', { name: 'End conversation' }).click();
   expect(errors).toEqual([]);
 });
 
@@ -1012,13 +1019,13 @@ test('click-only exploration reaches all five levels and survives reload without
 });
 
 test('the real local route accepts its public origin without creating a provider session', async ({ request, baseURL }) => {
-  // Invalid SDP stops before the provider request, even with a funded key configured.
+  // A same-origin request reaches local session validation.
   const response = await request.post('/api/session', {
     headers: { Origin: new URL(baseURL!).origin, 'Content-Type': 'application/sdp' },
     data: 'invalid-offer',
   });
-  expect(response.status()).toBe(403);
-  expect((await response.json()).error).toContain('demo code');
+  expect(response.status()).toBe(400);
+  expect((await response.json()).error).toContain('session identifier');
   const wrongOrigin = await request.post('/api/session', {
     headers: { Origin: 'https://foreign.example', 'Content-Type': 'application/sdp' },
     data: 'invalid-offer',
@@ -1868,9 +1875,14 @@ test('story updates finish loading, fade below the wave, and keep a timestamp be
   });
   await page.goto('/');
   await expect(page.locator('#voice-status')).toHaveText('Loading stories…');
+  await expect(page.locator('#voice-hint')).toHaveAttribute('aria-hidden', 'true');
+  await page.clock.runFor(5_100);
+  await expect(page.locator('#voice-status')).toHaveText('Preparing your news briefing…');
+  await expect(page.locator('#voice-hint')).toHaveAttribute('aria-hidden', 'true');
   release();
   await expect(page.locator('.headline-card:not(.headline-skeleton)')).toHaveCount(3);
-  await expect(page.locator('#voice-status')).toContainText('Stories updated');
+  await expect(page.locator('#voice-hint')).toHaveAttribute('aria-hidden', 'false');
+  await expect(page.locator('#voice-status')).toContainText('Briefing updated');
   await expect(page.locator('.stories-update time')).toHaveAttribute('datetime', catalog.fetchedAt);
   await page.clock.runFor(5600);
   await expect(page.locator('.conversation-copy')).toHaveAttribute('aria-hidden', 'true');
@@ -1916,6 +1928,132 @@ test('a failed refresh keeps the displayed stories and their original update tim
   await expect(page.locator('.headline-card')).toHaveCount(3);
   await expect(page.locator('.stories-update time')).toHaveAttribute('datetime', catalog.fetchedAt);
   await expect(page.getByRole('button', { name: 'Refresh stories' })).toBeEnabled();
+});
+
+test('a pending refresh keeps the current stories visible until the new catalog arrives', async ({ page }) => {
+  let release!: () => void;
+  const ready = new Promise<void>(resolve => { release = resolve; });
+  let refreshRequested = false;
+  await page.goto('/');
+  await expect(page.locator('.headline-card:not(.headline-skeleton)')).toHaveCount(3);
+  await page.route('**/api/stories', async route => {
+    refreshRequested = true;
+    await ready;
+    await route.fulfill({ json: { ...catalog, fetchedAt: '2026-09-21T14:00:00Z', items: stories.map(story => ({ ...story, title: `Updated: ${story.title}` })) } });
+  });
+  await page.getByRole('button', { name: 'Refresh stories' }).click();
+  await expect.poll(() => refreshRequested).toBe(true);
+  await expect(page.getByRole('button', { name: 'Refresh stories' })).toBeDisabled();
+  await expect(page.getByRole('button', { name: new RegExp(headlines[0].title) })).toBeVisible();
+  await expect(page.locator('.stories-update time')).toHaveAttribute('datetime', catalog.fetchedAt);
+  release();
+  await expect(page.getByRole('button', { name: /Updated: City weighs/ })).toBeVisible();
+  await expect(page.locator('.stories-update time')).toHaveAttribute('datetime', '2026-09-21T14:00:00Z');
+});
+
+test('a fast first load shows the voice invitation without waiting for the longer loading message', async ({ page }) => {
+  await page.clock.install();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/');
+  await expect(page.locator('.headline-card:not(.headline-skeleton)')).toHaveCount(3);
+  await expect(page.locator('#voice-hint')).toHaveAttribute('aria-hidden', 'false');
+  await expect(page.locator('#voice-hint')).toContainText('Talk through today’s news.');
+  await expect(page.locator('#voice-hint')).toContainText('Tap the waveform and ask what happened, why it matters, or what could happen next.');
+  const hint = await page.locator('#voice-hint').boundingBox();
+  expect(hint).not.toBeNull();
+  expect(hint!.x).toBeGreaterThanOrEqual(0);
+  expect(hint!.x + hint!.width).toBeLessThanOrEqual(390);
+  expect(hint!.y + hint!.height).toBeLessThan(844);
+  await expect(page.locator('#voice-status')).not.toHaveText('Preparing your news briefing…');
+});
+
+test('the listening cue appears after the opening and hides during assistant speech', async ({ page }) => {
+  await fakeAudio(page);
+  await mockSessions(page);
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Start conversation' }).click();
+  await expect(page.locator('main')).toHaveClass(/phase-listening/);
+  await expect(page.locator('#voice-status')).not.toHaveText('Listening — go ahead');
+  await emit(page, { type: 'media.output.active', response_id: 'opening' });
+  await expect(page.locator('main')).toHaveClass(/phase-speaking/);
+  await expect(page.locator('#voice-status')).not.toHaveText('Listening — go ahead');
+  await emit(page, { type: 'media.output.quiet', response_id: 'opening' });
+  await expect(page.locator('#voice-status')).toHaveText('Listening — go ahead');
+  await emit(page, { type: 'media.output.active', response_id: 'reply' });
+  await expect(page.locator('main')).toHaveClass(/phase-speaking/);
+  await expect(page.locator('#voice-status')).not.toHaveText('Listening — go ahead');
+});
+
+test('the shared refresh becomes available after five minutes without polling', async ({ page }) => {
+  const now = Date.parse('2026-09-05T10:00:00Z');
+  await page.clock.install({ time: now });
+  let calls = 0;
+  await page.route('**/api/stories', async route => {
+    calls++;
+    await route.fulfill({ json: {
+      ...catalog,
+      // A new edition may contain a feed fetched earlier than the last one.
+      fetchedAt: new Date(now - (calls === 1 ? 60_000 : 120_000)).toISOString(),
+      nextRefreshAt: new Date(now + (calls === 1 ? 300_000 : 600_000)).toISOString(),
+      items: calls === 1 ? stories : stories.map(story => ({ ...story, title: `Updated: ${story.title}` })),
+    } });
+  });
+  await page.goto('/');
+  await expect(page.locator('.headline-card:not(.headline-skeleton)')).toHaveCount(3);
+  const refresh = page.getByRole('button', { name: 'Refresh stories' });
+  await expect(refresh).toBeDisabled();
+  await expect(page.locator('.stories-update')).toContainText('Refresh available at');
+  await page.clock.fastForward(299_000);
+  await expect(refresh).toBeDisabled();
+  expect(calls).toBe(1);
+  await page.clock.fastForward(1_100);
+  await expect(refresh).toBeEnabled();
+  expect(calls).toBe(1);
+  await refresh.click();
+  await expect(page.getByRole('button', { name: /Updated: City weighs/ })).toBeVisible();
+  await expect(refresh).toBeDisabled();
+  expect(calls).toBe(2);
+});
+
+test('briefing time reflects the completed edition and remains unchanged when the edition is reused', async ({ page }) => {
+  const now = Date.parse('2026-09-05T10:00:00Z');
+  const briefingUpdatedAt = new Date(now).toISOString();
+  const oldFeedTime = new Date(now - 17 * 60_000).toISOString();
+  await page.clock.install({ time: now });
+  let calls = 0;
+  await page.route('**/api/stories', async route => {
+    calls++;
+    await route.fulfill({ json: {
+      ...catalog,
+      fetchedAt: oldFeedTime,
+      briefingUpdatedAt,
+      nextRefreshAt: new Date(now + calls * 300_000).toISOString(),
+      stale: true,
+      reusedBriefing: calls > 1,
+      warning: calls > 1 ? 'Showing the last curated stories while a fresh selection is unavailable.' : null,
+    } });
+  });
+
+  await page.goto('/');
+  const update = page.locator('.stories-update');
+  const refresh = page.getByRole('button', { name: 'Refresh stories' });
+  await expect(page.locator('.headline-card:not(.headline-skeleton)')).toHaveCount(3);
+  await expect(update).toContainText('Briefing updated');
+  await expect(update.locator('time')).toHaveAttribute('datetime', briefingUpdatedAt);
+  await expect(update).toContainText('Refresh available at');
+  await expect(refresh).toBeDisabled();
+  await expect(page.locator('.stories-notice')).toHaveCount(0);
+
+  await page.clock.fastForward(300_100);
+  await expect(refresh).toBeEnabled();
+  expect(calls).toBe(1);
+  await refresh.click();
+  await expect(update).toContainText('Saved stories from');
+  await expect(page.locator('.stories-notice')).toHaveCount(0);
+  await expect(update.locator('time')).toHaveAttribute('datetime', briefingUpdatedAt);
+  await expect(update).toContainText('Refresh available at');
+  await expect(refresh).toBeDisabled();
+  expect(calls).toBe(2);
 });
 
 test('fallback notices fade beneath the waveform and are not presented as story analysis', async ({ page }) => {

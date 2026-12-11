@@ -46,6 +46,7 @@ type LiveSession = {
   bufferedDisplay?: ExplorationDisplay;
   selectionPending: boolean;
   desiredHeadlineId?: string;
+  openingHeadlineId?: string;
   selectedHeadlineId?: string;
   sendSelection?: () => void;
   briefingRequested?: boolean;
@@ -69,6 +70,7 @@ export function useVoiceSession() {
   const displayRef = useRef<ExplorationDisplay | null>(null);
   const [sessionActive, setSessionActive] = useState(false);
   const [researchBusy, setResearchBusy] = useState(false);
+  const [readyForReply, setReadyForReply] = useState(false);
   const offline = useRef<AbortController | null>(null);
   const current = useRef<LiveSession | null>(null);
   const cleanup = useRef(Promise.resolve(true));
@@ -116,11 +118,13 @@ export function useVoiceSession() {
     current.current = null;
     const stoppedRevision = ++revision.current;
     if (session) {
-      cleanup.current = dispose(session);
-      void cleanup.current.then((closed) => {
+      const disposed = dispose(session);
+      // Canceling a restart before it reached the server must keep the prior hangup pending.
+      if (session.requested) cleanup.current = disposed;
+      void disposed.then((closed) => {
         if (!closed && mounted.current && !current.current && revision.current === stoppedRevision) {
           setPhase('error');
-          setMessage('Your microphone is off, but disconnection could not be confirmed. Wait for the session limit before reconnecting.');
+          setMessage('Your microphone is off, but disconnection could not be confirmed. Tap the wave to try again.');
         }
       });
     }
@@ -131,6 +135,7 @@ export function useVoiceSession() {
         showDisplay({ ...display, pendingPathId: null, storyResearch: { ...display.storyResearch, phase: 'failed', error: 'Research stopped when the conversation ended.' } });
       }
       setSessionActive(false);
+      setReadyForReply(false);
       setResearchBusy(false);
       setPhase('idle');
       setMessage(notice);
@@ -153,6 +158,7 @@ export function useVoiceSession() {
       if (headlineId) {
         const session = current.current;
         if (session.desiredHeadlineId !== headlineId) {
+          session.openingHeadlineId = undefined;
           const saved = loadSelectedHeadline();
           const chosen = displayRef.current?.stories?.find(story => story.id === headlineId);
           showDisplay({ ...emptyDisplay(), headline: chosen ? toStoryHeadline(chosen) : saved?.id === headlineId ? saved : null, view: 'exploration', stories: displayRef.current?.stories,
@@ -177,6 +183,7 @@ export function useVoiceSession() {
     offline.current?.abort();
     offline.current = null;
     setResearchBusy(false);
+    setReadyForReply(false);
     if (!navigator.mediaDevices?.getUserMedia || !window.RTCPeerConnection || !window.AudioContext) {
       setPhase('error');
       setMessage('This browser cannot start a voice conversation. Try a current browser on localhost or HTTPS.');
@@ -207,11 +214,20 @@ export function useVoiceSession() {
       selectionFloorRevision: 1,
       selectionPending: false,
       desiredHeadlineId: headlineId,
+      openingHeadlineId: headlineId,
     };
     current.current = session;
     setSessionActive(true);
     revision.current++;
     const alive = () => current.current === session;
+    let heardAssistantTurn = false;
+    const updateReplyCue = () => {
+      if (!alive()) return;
+      const micEnabled = session.startupAudio?.tracks.some(track => track.enabled) === true;
+      setReadyForReply(heardAssistantTurn && micEnabled && session.sdpReady && session.channelReady &&
+        session.peer?.connectionState === 'connected' && !session.speaking && !session.userSpeaking &&
+        !session.researchBusy && !session.selectionPending && !session.catalogPending);
+    };
     session.idle = createLiveIdleTimer({
       timeoutMs: IDLE_SECONDS * 1000,
       onIdle: () => { if (alive()) stop(liveIdleMessage(IDLE_SECONDS * 1000)); },
@@ -227,6 +243,7 @@ export function useVoiceSession() {
 
     const restingPhase = () => {
       if (!alive()) return;
+      updateReplyCue();
       if (!session.sdpReady || !session.channelReady) {
         setPhase('connecting');
         return;
@@ -298,11 +315,13 @@ export function useVoiceSession() {
       void (async () => {
         while (alive() && session.desiredHeadlineId && session.desiredHeadlineId !== session.selectedHeadlineId) {
           const selectedId = session.desiredHeadlineId;
+          const opening = session.openingHeadlineId === selectedId;
+          session.openingHeadlineId = undefined;
           try {
             const response = await session.transport.fetch('/api/session/story', {
               method: 'POST',
               headers: { 'Content-Type': 'application/json', 'X-Voice-Session': session.id, 'X-Voice-Installation': getInstallationId() },
-              body: JSON.stringify({ headlineId: selectedId }),
+              body: JSON.stringify({ headlineId: selectedId, ...(opening ? { opening: true } : {}) }),
               signal: session.controller.signal,
             });
             if (!response.ok) throw new Error(await responseError(response));
@@ -412,9 +431,8 @@ export function useVoiceSession() {
       session.context = new AudioContext();
       await session.context.resume();
       if (!alive()) return;
-      const cleaned = await cleanup.current;
+      await cleanup.current;
       if (!alive()) return;
-      if (!cleaned) throw new Error('Your previous voice connection could not be closed. Wait for the session limit before reconnecting.');
       session.setupTimer = setTimeout(() => fail(session, 'The connection took too long. Tap the wave to try again.'), 30_000);
       const readiness = await session.transport.fetch('/api/session', { signal: session.controller.signal, cache: 'no-store' });
       if (!readiness.ok) throw new Error(await responseError(readiness));
@@ -438,6 +456,7 @@ export function useVoiceSession() {
       session.stream = stream;
       session.startupAudio = createStartupAudioGuard({
         stream,
+        onInputChange: updateReplyCue,
         enabled: briefHeadlines && !headlineId && needsStartupAudioGuard(navigator),
         debug: new URLSearchParams(window.location.search).get('voiceDebug') === '1',
         protectionMs: Number(new URLSearchParams(window.location.search).get('voiceStartupMs')),
@@ -468,8 +487,12 @@ export function useVoiceSession() {
         setOutputAnalyser(output);
         session.stopMonitor = monitorLiveAudio(input, output, state => {
           if (!alive()) return;
-          if (state.outputActive && !session.speaking) session.startupAudio?.playbackStarted();
+          if (state.outputActive && !session.speaking) {
+            heardAssistantTurn = true;
+            session.startupAudio?.playbackStarted();
+          }
           const inputActive = state.inputActive && Boolean(session.startupAudio?.tracks.some(track => track.enabled));
+          if (inputActive) heardAssistantTurn = false;
           if (inputActive && displayRef.current?.walkthrough && session.audio) {
             session.suppressWalkthroughAudio = true; session.audio.muted = true;
           }
@@ -492,6 +515,7 @@ export function useVoiceSession() {
         if (peer.connectionState === 'failed' || peer.connectionState === 'closed') {
           fail(session, 'The conversation disconnected. Tap the wave to reconnect.');
         } else if (peer.connectionState === 'disconnected') {
+          updateReplyCue();
           clearTimeout(session.disconnectTimer);
           session.disconnectTimer = setTimeout(() => fail(session, 'The connection was lost. Tap the wave to reconnect.'), 5_000);
         } else if (peer.connectionState === 'connected') {
@@ -683,5 +707,5 @@ export function useVoiceSession() {
     };
   }, [stop]);
 
-  return { phase, message, inputAnalyser, outputAnalyser, start, stop, selectStory, display, act, sessionActive, researchBusy };
+  return { phase, message, inputAnalyser, outputAnalyser, start, stop, selectStory, display, act, sessionActive, researchBusy, readyForReply };
 }

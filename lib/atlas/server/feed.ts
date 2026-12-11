@@ -13,7 +13,7 @@ import {
 export const GOOGLE_NEWS_RSS_URL =
   "https://news.google.com/rss?hl=en-US&gl=US&ceid=US:en";
 export const FEED_TIMEOUT_MS = 8_000;
-export const FRESH_CACHE_MS = 10 * 60 * 1_000;
+export const FRESH_CACHE_MS = 5 * 60 * 1_000;
 export const STALE_CACHE_MS = 24 * 60 * 60 * 1_000;
 
 const ACCEPTED_XML_TYPES = new Set([

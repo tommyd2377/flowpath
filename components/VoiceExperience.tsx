@@ -14,8 +14,10 @@ import type { HeadlineItem } from '@/lib/atlas/contracts';
 import { loadSelectedHeadline, saveSelectedHeadline } from '@/lib/news-storage';
 import { useStoryCatalog } from '@/lib/use-story-catalog';
 
+const listeningCue = 'Listening — go ahead';
+
 export default function VoiceExperience() {
-  const { phase, message, inputAnalyser, outputAnalyser, start, stop, selectStory, display, act, sessionActive, researchBusy } = useVoiceSession();
+  const { phase, message, inputAnalyser, outputAnalyser, start, stop, selectStory, display, act, sessionActive, researchBusy, readyForReply } = useVoiceSession();
   const [entered, setEntered] = useState(false);
   const { catalog, loading, notice: feedMessage, error: feedError, refresh, dismissNotice } = useStoryCatalog(display, sessionActive);
   const displayStories = display?.storyCatalog?.complete === false ? undefined : display?.stories;
@@ -32,14 +34,27 @@ export default function VoiceExperience() {
   const selectedHeadline = display ? display.headline : savedHeadline;
   const visibleNodeId = display?.pendingPathId ?? display?.exploration?.currentNode?.id;
   const docked = entered || active || exploring;
+  const initialLoading = loading && !exploring && headlines.length === 0;
+  const [slowLoading, setSlowLoading] = useState(false);
+  if (!initialLoading && slowLoading) setSlowLoading(false);
+  const showHint = !docked && headlines.length > 0;
   const working = researchBusy || phase === 'connecting' || phase === 'thinking' || (loading && !exploring);
+  const loadMessage = headlines.length ? 'Refreshing stories…' : slowLoading ? 'Preparing your news briefing…' : 'Loading stories…';
   const statusText = phase === 'error' ? message : working
-    ? (researchBusy && message) || (phase === 'connecting' ? 'Connecting…' : loading && !exploring ? headlines.length ? 'Refreshing stories…' : 'Loading stories…' : 'Thinking…')
+    ? (researchBusy && message) || (phase === 'connecting' ? 'Connecting…' : loading && !exploring ? loadMessage : 'Thinking…')
+    : readyForReply && active && phase === 'listening' ? listeningCue
     : !exploring ? feedMessage : '';
   const [lastStatus, setLastStatus] = useState('');
-  if (statusText && statusText !== lastStatus) setLastStatus(statusText);
+  const fadingStatus = statusText === listeningCue ? '' : statusText || lastStatus;
+  if (fadingStatus !== lastStatus) setLastStatus(fadingStatus);
   const label = phase === 'connecting' ? 'Cancel connection' : active ? 'End conversation' : 'Start conversation';
   useSpotlightScroll(dashboard, exploring ? visibleNodeId : null, reducedMotion);
+
+  useEffect(() => {
+    if (!initialLoading) return;
+    const timer = window.setTimeout(() => setSlowLoading(true), 5000);
+    return () => window.clearTimeout(timer);
+  }, [initialLoading]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -139,15 +154,18 @@ export default function VoiceExperience() {
           type="button"
           aria-label={label}
           aria-pressed={active}
-          aria-describedby={statusText ? 'voice-status' : !docked ? 'voice-hint' : undefined}
+          aria-describedby={statusText ? 'voice-status' : showHint ? 'voice-hint' : undefined}
           onClick={beginConversation}
         >
           <Waveform phase={phase} inputAnalyser={inputAnalyser} outputAnalyser={outputAnalyser} />
         </button>
         <motion.div className="conversation-copy" aria-hidden={!statusText} initial={false} animate={{ opacity: statusText ? 1 : 0, y: statusText || reducedMotion ? 0 : -4 }} transition={{ ...revealTransition, duration: reducedMotion ? 0 : 0.45 }}>
-          <div ref={statusCopy}><p className="voice-status" id="voice-status" role="status" aria-live="polite" aria-atomic="true">{statusText || lastStatus}</p></div>
+          <div ref={statusCopy}><p className="voice-status" id="voice-status" role="status" aria-live="polite" aria-atomic="true">{initialLoading && !active && phase !== 'error' && <span className="loading-indicator" aria-hidden="true" />}{statusText || lastStatus}</p></div>
         </motion.div>
-        <motion.p className="voice-hint" id="voice-hint" aria-hidden={docked} initial={false} animate={{ opacity: docked ? 0 : 1 }} transition={{ ...revealTransition, duration: reducedMotion ? 0 : 0.65 }}>Tap the waveform to begin.</motion.p>
+        <motion.p className="voice-hint" id="voice-hint" aria-hidden={!showHint} initial={false} animate={{ opacity: showHint ? 1 : 0 }} transition={{ ...revealTransition, duration: reducedMotion ? 0 : 0.65 }}>
+          <span className="voice-hint-title">Talk through today’s news.</span>
+          <span>Tap the waveform and ask what happened, why it matters, or what could happen next.</span>
+        </motion.p>
       </section>
       </div>
       <motion.div ref={dashboard} className="dashboard-stage" initial={false} animate={{ opacity: !docked ? 0.55 : 1 }} transition={{ ...revealTransition, duration: reducedMotion ? 0 : 0.8 }}>

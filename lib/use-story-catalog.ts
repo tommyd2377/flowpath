@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { formatStoriesUpdatedAt, type StoryCatalogResponse } from './story-contracts';
+import { briefingStatus, formatStoriesUpdatedAt, type StoryCatalogResponse } from './story-contracts';
 import { readStoryCatalogResponse } from './story-stream';
 import type { ExplorationDisplay } from './visual-contracts';
 
@@ -56,8 +56,13 @@ export function useStoryCatalog(display: ExplorationDisplay | null, voiceActive:
     // A story list becomes usable as one complete set, including legacy streams.
     if (next.complete === false) return;
     const previous = current.current;
-    if (previous && Date.parse(next.fetchedAt) < Date.parse(previous.fetchedAt)) {
-      return;
+    if (previous) {
+      // An edition can include a cached feed. Its completion window still advances
+      // even if the oldest RSS retrieval time moves backward.
+      const older = previous.nextRefreshAt && next.nextRefreshAt
+        ? Date.parse(next.nextRefreshAt) < Date.parse(previous.nextRefreshAt)
+        : Date.parse(next.briefingUpdatedAt ?? next.fetchedAt) < Date.parse(previous.briefingUpdatedAt ?? previous.fetchedAt);
+      if (older) return;
     }
     if (!pending.current && JSON.stringify(previous) === JSON.stringify(next)) return;
     if (!next.items.length) { fail(); return; }
@@ -66,7 +71,10 @@ export function useStoryCatalog(display: ExplorationDisplay | null, voiceActive:
     current.current = next;
     setCatalog(next);
     setError('');
-    if (shouldAnnounce) announce(next.warning || `${next.stale ? 'Saved stories from' : 'Stories updated'} ${formatStoriesUpdatedAt(next.fetchedAt)}`);
+    if (shouldAnnounce) {
+      const status = briefingStatus(next);
+      announce(status.notice || `${status.label} ${formatStoriesUpdatedAt(status.updatedAt)}`);
+    }
   }, [announce, fail, finish]);
 
   const refresh = useCallback(async (viaVoice?: () => Promise<void>) => {

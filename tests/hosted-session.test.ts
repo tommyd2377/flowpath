@@ -96,20 +96,20 @@ async function harness(t: TestContext, options: { durationMs?: number; lifetimeM
   if (!address || typeof address === 'string') throw new Error();
   const origin = `http://127.0.0.1:${address.port}`;
   const calls: string[] = [];
-  const selections: string[] = [];
+  const selections: { id: string; opening?: boolean }[] = [];
   let releases = 0;
   let claims = 0;
   const completions: Promise<void>[] = [];
   server.on('connection', socket => {
     const service = createSessionService({
-      hostedConnection: true, admitHostedStart: async () => null, apiKey: () => 'fake-test-only', durationMs: options.durationMs ?? 60_000,
+      hostedConnection: true, apiKey: () => 'fake-test-only', durationMs: options.durationMs ?? 60_000,
       fetch: async input => {
         const url = String(input); calls.push(url);
         if (url.endsWith('/hangup')) return new Response(null, { status: options.cleanupFails ? 500 : 200 });
         return options.create ? options.create() : answer();
       },
       controlFactory: () => ({
-        ready: Promise.resolve(), selectStory: id => { selections.push(id); return 1; },
+        ready: Promise.resolve(), selectStory: (id, opening) => { selections.push({ id, opening }); return 1; },
         act: () => 2,
         subscribe: listener => { listener({ type: 'research', busy: false, message: '', revision: 0 }); return () => {}; },
         close: () => {},
@@ -148,8 +148,10 @@ test('hosted transport carries SDP, event stream, actions and hangup through the
   const events = await h.transport.fetch('/api/session/events');
   const reader = events.body!.getReader();
   assert.match(new TextDecoder().decode((await reader.read()).value), /"type":"research"/);
-  assert.equal((await h.transport.fetch('/api/session/story', { method: 'POST', body: JSON.stringify({ headlineId: 'story-example' }) })).status, 202);
-  assert.deepEqual(h.selections, ['story-example']);
+  assert.equal((await h.transport.fetch('/api/session/story', { method: 'POST', body: JSON.stringify({ headlineId: 'story-example', opening: true }) })).status, 202);
+  assert.equal((await h.transport.fetch('/api/session/story', { method: 'POST', body: JSON.stringify({ headlineId: 'story-other' }) })).status, 202);
+  assert.equal((await h.transport.fetch('/api/session/story', { method: 'POST', body: JSON.stringify({ headlineId: 'story-other', opening: 'true' }) })).status, 400);
+  assert.deepEqual(h.selections, [{ id: 'story-example', opening: true }, { id: 'story-other', opening: undefined }]);
   assert.equal((await h.transport.fetch('/api/session/action', { method: 'POST', body: JSON.stringify({ action: { type: 'show_stories' } }) })).status, 202);
   assert.equal((await h.transport.fetch('/api/session', { method: 'POST', body: offer })).status, 409);
   await reader.cancel();
@@ -181,6 +183,23 @@ test('concurrent hosted users and a refreshed visitor all open independent calls
   assert.equal((await h.transport.fetch('/api/session', { method: 'DELETE' })).status, 204);
   assert.equal((await other.fetch('/api/session/action', { method: 'POST', body: JSON.stringify({ action: { type: 'show_stories' } }) })).status, 202);
   for (const transport of [other, refresh]) await transport.fetch('/api/session', { method: 'DELETE' });
+});
+
+test('one visitor can start more than 60 hosted sessions in succession', async t => {
+  const repository = new GenerationCacheRepository(voiceDatabaseClient(database(t), true));
+  const h = await harness(t, { repository });
+  const installationId = randomUUID();
+  for (let index = 0; index < 61; index++) {
+    const transport = createSessionTransport({ hosted: true, sessionId: randomUUID(), installationId, onDisconnect: () => {} });
+    try {
+      assert.equal((await transport.fetch('/api/session', { method: 'POST', body: offer })).status, 200);
+      assert.equal((await transport.fetch('/api/session', { method: 'DELETE' })).status, 204);
+    } finally {
+      transport.close();
+    }
+  }
+  assert.equal(h.calls.filter(url => !url.endsWith('/hangup')).length, 61);
+  assert.equal(h.releases(), 61);
 });
 
 test('hangup waits for a canceled handshake and releases its lock before a restart can proceed', async t => {

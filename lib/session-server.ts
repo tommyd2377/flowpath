@@ -24,7 +24,6 @@ type Options = {
   controlFactory?: (options: VoiceControlOptions) => VoiceControl;
   fixtureMode?: boolean;
   hostedConnection?: boolean;
-  admitHostedStart?: () => Promise<Response | null>;
 };
 
 function json(body: object, status = 200) {
@@ -156,12 +155,6 @@ export function createSessionService(options: Options) {
       if (blocked) return json({ error: 'The previous connection could not be closed. Check the local server before trying again.' }, 503);
       if (request.signal.aborted) return json({ error: 'The conversation was canceled.' }, 409);
       if (active) return json({ error: 'A conversation is already open.' }, 409);
-      if (options.hostedConnection) {
-        if (!options.admitHostedStart) return json({ error: 'Public voice admission is unavailable.' }, 503);
-        const denied = await options.admitHostedStart();
-        if (denied) return denied;
-      }
-      if (active || request.signal.aborted) return json({ error: 'A conversation is already open or was canceled.' }, 409);
       const session: Session = { id, ended: false, installationId: installationId ?? undefined };
       active = session;
       const onAbort = () => { session.ended = true; };
@@ -267,12 +260,15 @@ export function createSessionService(options: Options) {
           text += decoder.decode(value, { stream: true });
         }
         text += decoder.decode();
-        const input: unknown = JSON.parse(text);
-        if (!input || typeof input !== 'object' || Array.isArray(input) || Object.keys(input).length !== 1 || !('headlineId' in input) || typeof input.headlineId !== 'string' || !/^[a-zA-Z0-9_-]{8,64}$/.test(input.headlineId)) {
+        const input = z.object({
+          headlineId: z.string().regex(/^[a-zA-Z0-9_-]{8,64}$/),
+          opening: z.boolean().optional(),
+        }).strict().safeParse(JSON.parse(text));
+        if (!input.success) {
           return json({ error: 'Invalid story selection.' }, 400);
         }
         if (request.signal.aborted || active !== session || session.ended) return json({ error: 'The conversation has ended.' }, 409);
-        const revision = session.control.selectStory(input.headlineId);
+        const revision = session.control.selectStory(input.data.headlineId, input.data.opening);
         return json({ ok: true, revision }, 202);
       } catch {
         return json({ error: 'The story selection could not be completed.' }, 400);

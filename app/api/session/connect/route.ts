@@ -1,4 +1,4 @@
-import { reserveNewsVoice, readNewsGuest } from '@/lib/news-guest';
+import { readNewsGuest } from '@/lib/news-guest';
 import { experimental_upgradeWebSocket, getDeadline } from '@vercel/functions';
 import { createSessionService } from '@/lib/session-server';
 import { createRealtimeControl } from '@/lib/realtime-control';
@@ -15,8 +15,7 @@ export const maxDuration = 300;
 export async function GET(request: Request) {
   if (process.env.VERCEL !== '1' || !localRequest(request, true)) return new Response(null, { status: 403 });
   if (request.headers.get('upgrade')?.toLowerCase() !== 'websocket') return new Response(null, { status: 426 });
-  const guest = readNewsGuest(request);
-  if (!guest) return new Response(null, { status: 403 });
+  if (!readNewsGuest(request)) return new Response(null, { status: 403 });
   const deadline = getDeadline()?.getTime();
   const lifetimeMs = Math.min(HOSTED_CONNECTION_MS, deadline ? deadline - Date.now() - 15_000 : HOSTED_CONNECTION_MS);
   if (lifetimeMs < 60_000) return new Response(null, { status: 503 });
@@ -25,7 +24,6 @@ export async function GET(request: Request) {
     claim: (installationId, sessionId) => claimHostedSession(getGenerationCacheRepository(), installationId, sessionId),
     service: createSessionService({
       hostedConnection: true,
-      admitHostedStart: () => reserveNewsVoice(getGenerationCacheRepository, guest),
       durationMs: HOSTED_SESSION_SECONDS * 1000,
       fixtureMode: process.env.VOICE_FIXTURE_MODE === '1',
       apiKey: () => process.env.VOICE_FIXTURE_MODE === '1' ? undefined : process.env.OPENAI_API_KEY,

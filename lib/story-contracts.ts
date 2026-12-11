@@ -15,6 +15,9 @@ export const StoryCatalogResponseSchema = z.object({
   ok: z.literal(true),
   items: z.array(CuratedStorySchema).max(MAX_CURATED_STORIES),
   fetchedAt: z.string().datetime({ offset: true }),
+  briefingUpdatedAt: z.string().datetime({ offset: true }).optional(),
+  reusedBriefing: z.boolean().optional(),
+  nextRefreshAt: z.string().datetime({ offset: true }).optional(),
   stale: z.boolean(),
   warning: z.string().nullable(),
   curated: z.boolean(),
@@ -23,8 +26,17 @@ export const StoryCatalogResponseSchema = z.object({
 export type StoryCatalogResponse = z.infer<typeof StoryCatalogResponseSchema>;
 
 export const StoryCatalogMetadataSchema = StoryCatalogResponseSchema.omit({ ok: true, items: true });
-export function storyCatalogMetadata({ fetchedAt, stale, warning, curated, complete }: StoryCatalogResponse) {
-  return { fetchedAt, stale, warning, curated, ...(complete === undefined ? {} : { complete }) };
+export function storyCatalogMetadata({ fetchedAt, briefingUpdatedAt, reusedBriefing, nextRefreshAt, stale, warning, curated, complete }: StoryCatalogResponse): z.infer<typeof StoryCatalogMetadataSchema> {
+  return { fetchedAt, stale, warning, curated, briefingUpdatedAt, reusedBriefing, nextRefreshAt, complete };
+}
+
+export function briefingStatus(catalog: StoryCatalogResponse) {
+  const saved = catalog.reusedBriefing ?? (catalog.briefingUpdatedAt === undefined && catalog.stale);
+  return {
+    label: saved ? 'Saved stories from' : 'Briefing updated',
+    updatedAt: catalog.briefingUpdatedAt ?? catalog.fetchedAt,
+    notice: catalog.reusedBriefing && catalog.curated ? null : catalog.warning,
+  };
 }
 
 export function formatStoriesUpdatedAt(value: string) {

@@ -81,7 +81,7 @@ function openingReport(h: Awaited<ReturnType<typeof setup>>, overrides: Partial<
   } };
 }
 
-test('opening publishes the whole catalog and waits for browser acknowledgment before briefing once', async t => {
+test('opening suggests one story after screen confirmation and waits for the user', async t => {
   let requests = 0;
   const h = await setup([], { listStories: async () => { requests++; return catalog; } }); t.after(() => h.control.close());
   h.control.act?.({ type: 'start_briefing' }); h.control.act?.({ type: 'start_briefing' }); await flushLive();
@@ -92,11 +92,106 @@ test('opening publishes the whole catalog and waits for browser acknowledgment b
   assert.equal(h.requests.length, 0, 'screen readiness makes no model request');
   assert.equal(h.control.reportScreen?.(openingReport(h)), true); await flushLive();
   assert.equal(speech(h).length, 1);
+  const instruction = h.socket.sent.findLast(event => event.type === 'session.instructions.append');
+  assert.match(JSON.stringify(instruction), /quick version/);
+  assert.match(JSON.stringify(speech(h)[0]), new RegExp(catalog.items[0].title));
   h.socket.frame({ type: 'response.done', response: { status: 'completed' } }); assert.equal(speech(h).length, 1);
   h.control.observeAudio?.({ inputActive: false, outputActive: true });
-  h.control.observeAudio?.({ inputActive: false, outputActive: false }); assert.equal(speech(h).length, 2);
+  h.control.observeAudio?.({ inputActive: false, outputActive: false }); assert.equal(speech(h).length, 1);
   h.control.observeAudio?.({ inputActive: true, outputActive: true });
-  h.control.observeAudio?.({ inputActive: false, outputActive: false }); assert.equal(speech(h).length, 2);
+  h.control.observeAudio?.({ inputActive: false, outputActive: false }); assert.equal(speech(h).length, 1);
+});
+
+test('a story selected before starting voice is suggested and research does not speak over the user', async t => {
+  const request = progressiveStory();
+  const h = await setup([], { selectStory: request.selectStory }); t.after(() => h.control.close());
+  h.control.selectStory(catalog.items[0].id, true); await flushLive();
+  assert.equal(speech(h).length, 1);
+  assert.match(JSON.stringify(speech(h)[0]), new RegExp(catalog.items[0].title));
+  assert.match(JSON.stringify(h.socket.sent.findLast(event => event.type === 'session.instructions.append')), /quick version/);
+  h.control.observeAudio?.({ inputActive: false, outputActive: true });
+  h.control.observeAudio?.({ inputActive: false, outputActive: false });
+  request.update(); request.finish();
+  await flushLive();
+  assert.equal(speech(h).length, 1);
+});
+
+test('a user can interrupt a selected-story opening before its preview arrives', async t => {
+  let deliver!: (story: typeof catalog.items[number] | null) => void;
+  const h = await setup([], { getStoryPreview: () => new Promise(resolve => { deliver = resolve; }) }); t.after(() => h.control.close());
+  h.control.selectStory(catalog.items[1].id, true);
+  h.control.observeAudio?.({ inputActive: true, outputActive: false });
+  deliver(catalog.items[1]); await flushLive();
+  assert.equal(speech(h).length, 0);
+});
+
+test('accepting the suggested story retains its focus and context in the answer request', async t => {
+  const h = await setup(); t.after(() => h.control.close());
+  h.control.act?.({ type: 'start_briefing' }); await flushLive();
+  h.control.reportScreen?.(openingReport(h)); await flushLive();
+  h.control.observeAudio?.({ inputActive: false, outputActive: true });
+  h.control.observeAudio?.({ inputActive: false, outputActive: false });
+  h.socket.user('Yes, give me the quick version'); await flushLive();
+  assert.equal(h.requests.length, 1);
+  const context = JSON.stringify(h.requests[0].input);
+  assert.match(context, new RegExp(catalog.items[0].id));
+  assert.match(context, new RegExp(catalog.items[0].title));
+  assert.equal(latestDisplay(h).spotlightStoryId, catalog.items[0].id);
+});
+
+test('an explicitly requested news briefing is screen-confirmed, advances after playback and stops on interruption', async t => {
+  const h = await setup([liveTool('start_news_briefing', {})]); t.after(() => h.control.close());
+  h.socket.user('Give me a briefing'); await flushLive();
+  assert.equal(speech(h).length, 0);
+  const report = openingReport(h);
+  assert.equal(h.control.reportScreen?.(report), true); await flushLive();
+  assert.equal(speech(h).length, 1);
+  assert.equal(latestDisplay(h).spotlightStoryId, catalog.items[0].id);
+  h.control.observeAudio?.({ inputActive: false, outputActive: true });
+  h.control.observeAudio?.({ inputActive: false, outputActive: false });
+  assert.equal(speech(h).length, 2);
+  assert.equal(latestDisplay(h).spotlightStoryId, catalog.items[1].id);
+  h.control.observeAudio?.({ inputActive: true, outputActive: true });
+  h.control.observeAudio?.({ inputActive: false, outputActive: false });
+  assert.equal(speech(h).length, 2);
+});
+
+test('a briefing requested while the user finishes speaking begins when the microphone becomes quiet', async t => {
+  const h = await setup([liveTool('start_news_briefing', {})]); t.after(() => h.control.close());
+  h.control.observeAudio?.({ inputActive: true, outputActive: false });
+  h.socket.user('Give me a briefing'); await flushLive();
+  const report = openingReport(h);
+  h.control.observeAudio?.({ inputActive: true, outputActive: false });
+  assert.equal(h.control.reportScreen?.(report), true); await flushLive();
+  assert.equal(speech(h).length, 0);
+  h.control.observeAudio?.({ inputActive: false, outputActive: false });
+  assert.equal(speech(h).length, 1);
+  h.control.observeAudio?.({ inputActive: false, outputActive: true });
+  h.control.observeAudio?.({ inputActive: false, outputActive: false });
+  assert.equal(speech(h).length, 2);
+});
+
+test('a briefing requested while earlier audio is draining starts at its first story', async t => {
+  const h = await setup([liveTool('start_news_briefing', {})]); t.after(() => h.control.close());
+  h.control.observeAudio?.({ inputActive: false, outputActive: true });
+  h.socket.user('Give me a briefing'); await flushLive();
+  h.control.reportScreen?.(openingReport(h)); await flushLive();
+  assert.equal(speech(h).length, 0);
+  h.control.observeAudio?.({ inputActive: false, outputActive: true });
+  h.control.observeAudio?.({ inputActive: false, outputActive: false });
+  assert.equal(speech(h).length, 1);
+  assert.match(JSON.stringify(speech(h)[0]), new RegExp(catalog.items[0].title));
+  assert.equal(latestDisplay(h).spotlightStoryId, catalog.items[0].id);
+});
+
+test('interrupting a requested news briefing before the screen confirms prevents late narration', async t => {
+  const h = await setup([liveTool('start_news_briefing', {})]); t.after(() => h.control.close());
+  h.socket.user('Give me a briefing'); await flushLive();
+  const report = openingReport(h);
+  h.control.observeAudio?.({ inputActive: true, outputActive: false });
+  assert.equal(h.control.reportScreen?.(report), false);
+  await flushLive();
+  assert.equal(speech(h).length, 0);
 });
 
 test('partial opening callbacks never display or speak a lead before the completed catalog', async t => {

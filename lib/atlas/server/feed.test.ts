@@ -50,7 +50,7 @@ test("uses the fixed Google feed and secure native fetch options", async () => {
   assert.equal(result.warning, null);
 });
 
-test("coalesces concurrent refreshes and honors the ten-minute cache", async () => {
+test("coalesces concurrent refreshes and honors the five-minute cache", async () => {
   const xml = await readFile(fixtureUrl, "utf8");
   let fetchCount = 0;
   let release: ((response: Response) => void) | undefined;

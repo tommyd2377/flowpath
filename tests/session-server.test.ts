@@ -123,6 +123,30 @@ test('invalid SDP, media types, and identifiers do not create a provider session
   assert.equal(calls.length, 0);
 });
 
+test('story selection carries the opening flag only when explicitly supplied', async () => {
+  const selections: Array<{ id: string; opening?: boolean }> = [];
+  const service = createSessionService({
+    apiKey: () => FAKE_KEY,
+    fetch: async input => String(input).endsWith('/hangup') ? new Response(null, { status: 200 }) : providerAnswer(),
+    controlFactory: () => ({
+      ready: Promise.resolve(),
+      selectStory: (id, opening) => { selections.push({ id, opening }); return 1; },
+      subscribe: () => () => {},
+      close: () => {},
+    }),
+  });
+  const offer = request('POST');
+  offer.headers.set('x-voice-installation', '805870b3-5892-4b81-aa00-fd65029ee606');
+  assert.equal((await service.POST(offer)).status, 200);
+  const story = (body: object) => request('POST', { contentType: 'application/json', body: JSON.stringify(body) });
+  assert.equal((await service.STORY(story({ headlineId: 'story-one', opening: true }))).status, 202);
+  assert.equal((await service.STORY(story({ headlineId: 'story-two' }))).status, 202);
+  assert.equal((await service.STORY(story({ headlineId: 'story-two', opening: 1 }))).status, 400);
+  assert.equal((await service.STORY(story({ headlineId: 'story-two', extra: true }))).status, 400);
+  assert.deepEqual(selections, [{ id: 'story-one', opening: true }, { id: 'story-two', opening: undefined }]);
+  await service.DELETE(request('DELETE'));
+});
+
 test('an oversized streamed offer is canceled without a provider call', async () => {
   const { service, calls } = setup();
   let canceled = false;

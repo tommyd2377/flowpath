@@ -1,10 +1,10 @@
 'use client';
 
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { layoutTransition, revealTransition, useSpotlightScroll, useCardHover } from './motion-primitives';
 import type { HeadlineItem } from '@/lib/atlas/contracts';
-import { formatStoriesUpdatedAt, type CuratedStory, type StoryCatalogResponse } from '@/lib/story-contracts';
+import { briefingStatus, formatStoriesUpdatedAt, type CuratedStory, type StoryCatalogResponse } from '@/lib/story-contracts';
 import { ArrowUpRight, RefreshCw } from 'lucide-react';
 
 type StoryCard = HeadlineItem & Partial<Pick<CuratedStory, 'summary' | 'whyItMatters' | 'scope' | 'headlines'>>;
@@ -37,16 +37,31 @@ export default function HeadlineGrid({ headlines, selectedHeadlineId, spotlightS
   const grid = useRef<HTMLDivElement>(null);
   const [hovered, setHovered] = useCardHover();
   const [focused, setFocused] = useState<string | null>(null);
+  const refreshAt = catalog?.nextRefreshAt ? Date.parse(catalog.nextRefreshAt) : 0;
+  const [clock, setClock] = useState(Date.now);
+  const busy = loading || filling;
+  const cooling = refreshAt > clock;
+  const status = catalog && briefingStatus(catalog);
+  useEffect(() => {
+    if (!cooling) return;
+    // Only unlock the local control. A visit or an explicit refresh starts the shared work.
+    const timer = window.setTimeout(() => setClock(Math.max(refreshAt, Date.now())), Math.max(0, refreshAt - Date.now()));
+    return () => window.clearTimeout(timer);
+  }, [refreshAt, cooling]);
+  const refreshLabel = busy ? (headlines.length ? 'Refreshing…' : 'Loading stories…') : cooling
+    ? `Refresh available at ${new Date(refreshAt).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit', second: '2-digit' })}`
+    : 'Refresh stories';
   useSpotlightScroll(grid, spotlightStoryId, reduced);
   return (
     <section className="news-section" data-story-catalog-id={storyCatalogId} aria-label="Choose a news story" aria-busy={loading || filling}>
       <div className="stories-update">
-        <span>{catalog ? <>{filling ? 'More stories arriving · ' : catalog.stale ? 'Saved stories from ' : 'Stories updated '}<time dateTime={catalog.fetchedAt}>{formatStoriesUpdatedAt(catalog.fetchedAt)}</time></> : loading ? 'Loading stories…' : 'Stories unavailable'}</span>
-        <button type="button" className="stories-refresh" onClick={onRefresh} disabled={loading || filling} aria-label="Refresh stories" title="Refresh stories" aria-busy={loading || filling}>
+        {status ? <span>{filling ? 'More stories arriving ·' : status.label} <time dateTime={status.updatedAt}>{formatStoriesUpdatedAt(status.updatedAt)}</time></span> : !loading && <span>Stories unavailable</span>}
+        <button type="button" className="stories-refresh" onClick={onRefresh} disabled={busy || cooling} aria-label="Refresh stories" aria-describedby={busy || cooling ? 'refresh-status' : undefined} aria-busy={busy}>
           <RefreshCw size={14} aria-hidden="true" />
+          <span id="refresh-status">{refreshLabel}</span>
         </button>
       </div>
-      {(error || catalog?.warning) && <p className="stories-notice">{error || catalog?.warning}</p>}
+      {(error || status?.notice) && <p className="stories-notice">{error || status?.notice}</p>}
       <motion.div ref={grid} layout={!reduced} className="headline-grid" data-spotlighting={Boolean(spotlightStoryId)}><AnimatePresence initial={false}>
         {loading && headlines.length === 0
           ? Array.from({ length: 6 }, (_, index) => <div key={index} className="headline-card headline-skeleton" aria-hidden="true" />)
