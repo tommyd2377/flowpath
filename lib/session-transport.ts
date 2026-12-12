@@ -113,6 +113,7 @@ export function createSessionTransport(options: SessionTransportOptions): Sessio
     fetch(path, init = {}) {
       if (closed) return Promise.reject(new Error('The voice connection has ended.'));
       const operation = path === '/api/session' ? init.method ?? 'GET' : operations[path];
+      const headers = new Headers(init.headers);
       if (!operation || (init.body !== undefined && typeof init.body !== 'string')) return Promise.reject(new Error('Invalid voice request.'));
       return new Promise<Response>((resolve, rejectRequest) => {
         const id = crypto.randomUUID();
@@ -130,6 +131,7 @@ export function createSessionTransport(options: SessionTransportOptions): Sessio
         void opened.then(() => {
           if (pending.has(id) && !closed) socket.send(JSON.stringify({
             id, operation, sessionId: options.sessionId, installationId: options.installationId,
+            ...(operation === 'POST' ? { voice: headers.get('x-news-voice') ?? undefined, captions: headers.get('x-news-captions') === 'true' } : {}),
             ...(init.body === undefined ? {} : { body: init.body }),
           }));
         }).catch(error => reject(id, error));

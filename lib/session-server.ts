@@ -1,4 +1,5 @@
 import { liveSessionConfig, liveSessionId, liveSessionUrl } from './gpt-live/protocol';
+import { DEFAULT_VOICE, isNewsVoice } from './gpt-live/voices';
 import { randomUUID } from 'node:crypto';
 import { IDLE_SECONDS, SESSION_SECONDS } from './session-config';
 import { localRequest, validId } from './local-request';
@@ -11,6 +12,7 @@ type Session = {
   id: string;
   callId?: string;
   ended: boolean;
+  captions?: boolean;
   ending?: Promise<boolean>;
   timer?: ReturnType<typeof setTimeout>;
   control?: VoiceControl;
@@ -145,6 +147,8 @@ export function createSessionService(options: Options) {
 
       const id = request.headers.get('x-voice-session') ?? randomUUID();
       if (!validId(id)) return json({ error: 'Invalid session identifier.' }, 400);
+      const voice = request.headers.get('x-news-voice') ?? DEFAULT_VOICE;
+      if (!isNewsVoice(voice)) return json({ error: 'Choose an available voice.' }, 400);
       const installationId = request.headers.get('x-voice-installation');
       if (controlFactory && !validId(installationId)) return json({ error: 'Missing or invalid local installation.' }, 400);
       let offer: string | null;
@@ -155,7 +159,8 @@ export function createSessionService(options: Options) {
       if (blocked) return json({ error: 'The previous connection could not be closed. Check the local server before trying again.' }, 503);
       if (request.signal.aborted) return json({ error: 'The conversation was canceled.' }, 409);
       if (active) return json({ error: 'A conversation is already open.' }, 409);
-      const session: Session = { id, ended: false, installationId: installationId ?? undefined };
+      const session: Session = { id, ended: false, installationId: installationId ?? undefined,
+        captions: request.headers.get('x-news-captions') === 'true' };
       active = session;
       const onAbort = () => { session.ended = true; };
       request.signal.addEventListener('abort', onAbort, { once: true });
@@ -163,7 +168,7 @@ export function createSessionService(options: Options) {
       try {
         const response = await requestOpenAI('https://api.openai.com/v1/live/sessions', {
           method: 'POST', headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
-          body: JSON.stringify({ session: liveSessionConfig(), transport: { type: 'webrtc', sdp: offer } }),
+          body: JSON.stringify({ session: liveSessionConfig([], voice), transport: { type: 'webrtc', sdp: offer } }),
           redirect: 'error', signal: AbortSignal.timeout(15_000),
         });
         if (!response.ok) {
@@ -290,11 +295,13 @@ export function createSessionService(options: Options) {
           const { value, done } = await reader.read();
           if (done) break;
           length += value.length;
-          if (length > 8192) { await reader.cancel(); return json({ error: 'The screen result is too large.' }, 413); }
+          if (length > 24_576) { await reader.cancel(); return json({ error: 'The screen result is too large.' }, 413); }
           chunks.push(value);
         }
         const body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
         if (active !== session || session.ended || request.signal.aborted) return json({ error: 'The conversation has ended.' }, 409);
+        const captions = z.object({ type: z.literal('captions'), enabled: z.boolean() }).strict().safeParse(body);
+        if (captions.success) { session.captions = captions.data.enabled; return new Response(null, { status: 204 }); }
         const audio = z.object({ type: z.literal('audio'), inputActive: z.boolean(), outputActive: z.boolean() }).strict().safeParse(body);
         if (audio.success) { session.control.observeAudio?.(audio.data); return new Response(null, { status: 204 }); }
         const parsed = ScreenSubmissionSchema.safeParse(body);
@@ -330,7 +337,7 @@ export function createSessionService(options: Options) {
             try { output.close(); } catch { /* The browser may already have canceled. */ }
           };
           unsubscribe = control.subscribe((event) => {
-            if (finished) return;
+            if (finished || (event.type === 'caption' && !session.captions)) return;
             output.enqueue(encoder.encode(`data: ${JSON.stringify(event)}\n\n`));
             if (event.type === 'ended') end();
           });

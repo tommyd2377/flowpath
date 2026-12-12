@@ -11,6 +11,8 @@ const Frame = z.object({
   operation: z.enum(['GET', 'POST', 'DELETE', 'STORY', 'ACTION', 'SCREEN', 'EVENTS']),
   sessionId: z.string().uuid(),
   installationId: z.string().uuid(),
+  voice: z.string().regex(/^[a-z]{1,20}$/).optional(),
+  captions: z.boolean().optional(),
   body: z.string().max(32_768).optional(),
 }).strict();
 const Cancel = z.object({ cancel: z.string().uuid() }).strict();
@@ -97,6 +99,8 @@ export function serveHostedSession(socket: WebSocket, options: {
       const headers = {
         origin, host: new URL(origin).host,
         'x-voice-session': frame.sessionId, 'x-voice-installation': frame.installationId,
+        ...(operation === 'POST' && frame.voice ? { 'x-news-voice': frame.voice } : {}),
+        ...(operation === 'POST' && frame.captions ? { 'x-news-captions': 'true' } : {}),
         'content-type': operation === 'POST' ? 'application/sdp' : 'application/json',
       };
       const response = await service[operation](new Request(`${origin}/api/session`, {

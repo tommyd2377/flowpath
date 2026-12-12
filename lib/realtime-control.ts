@@ -4,7 +4,7 @@ import { createLiveRuntime } from './gpt-live/runtime';
 import { createLiveIdleTimer, DEFAULT_LIVE_IDLE_TIMEOUT_MS, liveIdleMessage } from './gpt-live/idle';
 import { runLiveBackend } from './gpt-live/backend';
 import { liveText, type LiveAudioState } from './gpt-live/protocol';
-import { ScrollArgsSchema, catalogScreenReady, pathScreenReady, screenContextKey, type ScreenReport, type ScreenRequest, type ScreenSnapshot, type ScrollArgs } from './screen-contracts';
+import { DetailTargetSchema, ScrollArgsSchema, catalogScreenReady, pathScreenReady, screenContextKey, type ScreenReport, type ScreenRequest, type ScreenSnapshot, type ScrollArgs } from './screen-contracts';
 import { VOICE_INSTRUCTIONS, VOICE_TOOLS, type ExplorationBackend, type VoiceControl, type VoiceControlOptions, type VoiceStatus } from './voice-tools';
 import { displayResult, emptyDisplay, InsightSchema, type ExplorationAction } from './visual-contracts';
 import { storyCatalogMetadata, toStoryHeadline, type CuratedStory } from './story-contracts';
@@ -61,8 +61,12 @@ export function createRealtimeControl(options: Options): VoiceControl {
       }
     }
   };
+  const matchesView = (screen: ScreenSnapshot) => screen.contextKey === screenContextKey(display)
+    && screen.view === display.view
+    && (screen.view !== 'stories' || !display.storyCatalogId || screen.storyCatalogId === display.storyCatalogId);
   const currentContext = () => ({ selectionContext, display, catalogContext,
-    currentScreen: observedScreen?.screen.contextKey === screenContextKey(display) ? describeScreen(observedScreen.screen) : undefined });
+    currentScreen: observedScreen && Date.now() - observedScreen.at <= 8_000 && !observedScreen.screen.hidden
+      && matchesView(observedScreen.screen) ? describeScreen(observedScreen.screen) : undefined });
   const stopContinuation = () => { continuationVersion++; if (storyNarration) storyNarration.snapshot = undefined; };
   const cancelOffer = () => { walkthroughOffer = undefined; clearTimeout(offerTimer); offerTimer = undefined; };
   const walkthrough = createPossibilityWalkthrough({
@@ -195,7 +199,10 @@ export function createRealtimeControl(options: Options): VoiceControl {
       if (section === 'ResearchUpdate' && display.research) return [{ section, title: display.research.question, summary: display.research.implications.join(' ') }];
       return [];
     });
+    const knownPaths = new Set([...nodes.map(node => node.id), ...(display.exploration?.comparison ?? []).map(item => item.node.id)]);
     return { screen: { ...screen,
+      visibleContent: screen.visibleContent?.filter(item => screen.visibleSections.includes(item.section)
+        && (!item.pathId || knownPaths.has(item.pathId))),
       visibleStoryIds: visibleStories.map(item => item.storyId),
       fullyVisibleStoryIds: screen.fullyVisibleStoryIds.filter(id => visibleStories.some(item => item.storyId === id)),
       visiblePathIds: visiblePaths.map(node => node.nodeId),
@@ -209,7 +216,7 @@ export function createRealtimeControl(options: Options): VoiceControl {
       currentPossibility: currentNode ? { nodeId: currentNode.id, title: currentNode.title, depth: currentNode.depth, pending: Boolean(display.pendingPathId) } : null,
     };
   };
-  const requestScreen = async (signal: AbortSignal, scroll?: ScrollArgs, catalog?: ScreenRequest['catalog'], pathId?: string) => {
+  const requestScreen = async (signal: AbortSignal, scroll?: ScrollArgs, catalog?: ScreenRequest['catalog'], pathId?: string, detail?: ScreenRequest['detail']) => {
     signal.throwIfAborted();
     if (scroll) {
       stopBriefing();
@@ -230,11 +237,12 @@ export function createRealtimeControl(options: Options): VoiceControl {
       timer.unref?.();
       screenRequests.set(requestId, finish);
       signal.addEventListener('abort', abort, { once: true });
-      emit({ type: 'screen_request', requestId, contextKey, revision, ...(scroll ? { scroll } : {}), ...(catalog ? { catalog } : {}), ...(pathId ? { pathId } : {}) });
+      emit({ type: 'screen_request', requestId, contextKey, revision, ...(scroll ? { scroll } : {}), ...(catalog ? { catalog } : {}), ...(pathId ? { pathId } : {}), ...(detail ? { detail } : {}) });
     });
     signal.throwIfAborted();
     if (!report) return { error: 'The screen did not confirm the request. Do not claim scrolling succeeded or retry automatically.' };
-    if (contextKey !== screenContextKey(display) || report.screen.contextKey !== contextKey) return { outcome: 'view_changed', message: 'The user changed views. Read the current screen if needed.' };
+    if (contextKey !== screenContextKey(display) || !matchesView(report.screen)) return { outcome: 'view_changed', message: 'The user changed views. Read the current screen if needed.' };
+    if (report.screen.hidden) return { outcome: 'hidden', message: 'The page is hidden. Do not assume what is visible.' };
     if (catalog && !catalogScreenReady(report.screen, catalog)) return { outcome: 'view_changed', message: 'The complete catalog is not confirmed on screen.' };
     if (pathId && !pathScreenReady(report.screen, pathId)) return { outcome: 'view_changed', message: 'The highlighted possibility is not confirmed on screen.' };
     return { outcome: report.outcome, ...describeScreen(report.screen) };
@@ -320,6 +328,11 @@ export function createRealtimeControl(options: Options): VoiceControl {
             if (name === 'get_screen') {
               if (Object.keys(args).length) return { error: 'No arguments are needed to read the screen.' };
               return requestScreen(signal);
+            }
+            if (name === 'spotlight_detail') {
+              const detail = DetailTargetSchema.safeParse(args);
+              if (!detail.success) return { error: 'Choose a short, unique phrase from a visible detail.' };
+              return requestScreen(signal, undefined, undefined, undefined, detail.data);
             }
             if (name === 'scroll_page') {
               const scroll = ScrollArgsSchema.safeParse(args);
@@ -470,6 +483,7 @@ export function createRealtimeControl(options: Options): VoiceControl {
     acceptDelegation: () => guidedRequestVersion === undefined || userTranscriptVersion > guidedRequestVersion,
     onBusy: busy => { idle.observeBusy(busy || pending > 0 || openingPending); emit({ type: 'research', busy: busy || pending > 0, message: '', revision }); if (!busy) { speakResearch(); walkthrough.tick(); offerWalkthrough(); } },
     onTranscript: fragment => {
+      emit({ type: 'caption', fragment });
       if (fragment.role === 'user' && fragment.delta.trim()) { userTranscriptVersion++; cancelOffer(); }
       else walkthrough.observeTranscript(fragment);
     },
@@ -562,7 +576,13 @@ export function createRealtimeControl(options: Options): VoiceControl {
       speakResearch();
       offerWalkthrough();
     },
-    observeScreen(screen, sequence) { if (closed || screen.contextKey !== screenContextKey(display) || observedScreen && sequence <= observedScreen.sequence) return false; observedScreen = { screen, sequence, at: Date.now() }; if (screen.hidden) { cancelOffer(); stopWalkthrough(true); } return true; },
+    observeScreen(screen, sequence) {
+      if (closed || observedScreen && sequence <= observedScreen.sequence) return false;
+      if (!matchesView(screen)) return false;
+      observedScreen = { screen, sequence, at: Date.now() };
+      if (screen.hidden) { cancelOffer(); stopWalkthrough(true); }
+      return true;
+    },
     reportScreen(report) { if (closed) return false; const finish = screenRequests.get(report.requestId); if (!finish) return false; finish(report); return true; },
     act(action: ExplorationAction, expectedHeadlineId?: string) {
       if (closed || !configured) throw new Error('The voice conversation is unavailable.');

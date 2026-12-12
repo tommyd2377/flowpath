@@ -280,7 +280,7 @@ async function metrics(page: Page) {
   });
 }
 
-test('iPhone opening sends silence before the briefing request and restores interruption after two seconds of playback', async ({ page }) => {
+test('iPhone opening keeps the microphone enabled so the user can interrupt immediately', async ({ page }) => {
   await page.addInitScript(() => Object.defineProperty(navigator, 'userAgent', {
     value: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148 Safari/604.1',
   }));
@@ -298,19 +298,16 @@ test('iPhone opening sends silence before the briefing request and restores inte
   });
   await page.goto('/');
   await page.getByRole('button', { name: 'Start conversation' }).click();
-  await expect.poll(() => enabledAtRequest).toBe(false);
+  await expect.poll(() => enabledAtRequest).toBe(true);
   expect(await page.evaluate(() => (window as unknown as { voiceTest: { captureEnabled: boolean } }).voiceTest.captureEnabled)).toBe(true);
   await page.clock.pauseAt(await page.evaluate(() => Date.now()) + 100);
   await emit(page, { type: 'backend.created', response: { id: 'opening' } });
   await emit(page, { type: 'backend.completed', response: { id: 'opening', status: 'completed', output: [{ content: [{ type: 'audio' }] }] } });
-  expect(await microphoneEnabled()).toBe(false);
+  expect(await microphoneEnabled()).toBe(true);
   await emit(page, { type: 'media.output.active', response_id: 'opening' });
   await page.clock.fastForward(50);
-  await page.clock.fastForward(1999);
-  expect(await microphoneEnabled()).toBe(false);
-  await page.clock.fastForward(1);
   expect(await microphoneEnabled()).toBe(true);
-  // The opening is still playing, but the user can already interrupt it.
+  // Interrupt as soon as playback starts.
   await emit(page, { type: 'media.input.active' });
   await emit(page, { type: 'media.output.clear', response_id: 'opening' });
   await page.clock.fastForward(1250);
@@ -1776,7 +1773,7 @@ for (const viewport of [{ width: 464, height: 931 }, { width: 1440, height: 1000
     await expect(page.locator('.scenario-detail')).toContainText(chosen.keyAssumption);
     expect(calls.filter(method => method === 'POST')).toHaveLength(1);
     expect(await originalCanvas!.evaluate(node => node === document.querySelector('canvas'))).toBe(true);
-    // Ended-call copy no longer enlarges the dock; the button remains identical.
+    // Ending clears the status. The controls stay available for the next conversation.
     await page.getByRole('button', { name: 'End conversation' }).click();
     await expect(page.locator('main')).toHaveAttribute('data-working', 'false');
     await expect(page.locator('.conversation-copy')).toHaveCSS('opacity', '0');
@@ -1784,7 +1781,9 @@ for (const viewport of [{ width: 464, height: 931 }, { width: 1440, height: 1000
     expect(ended.width).toBeCloseTo(wave.width, 0);
     expect(ended.height).toBeCloseTo(wave.height, 0);
     expect(ended.y).toBeCloseTo(wave.y, 0);
-    expect((await page.locator('.voice-stage').boundingBox())!.height).toBeLessThan(ended.height + 20);
+    const toolbar = (await page.locator('.voice-controls').boundingBox())!;
+    expect(toolbar.height).toBe(44);
+    expect((await page.locator('.voice-stage').boundingBox())!.height).toBeLessThan(ended.height + toolbar.height + 20);
     const count = observations.length;
     await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
     await page.waitForTimeout(350);
@@ -1967,17 +1966,22 @@ test('a fast first load shows the voice invitation without waiting for the longe
   await expect(page.locator('#voice-status')).not.toHaveText('Preparing your news briefing…');
 });
 
-test('the listening cue appears after the opening and hides during assistant speech', async ({ page }) => {
+test('mic readiness precedes the invitation to reply, which hides during speech', async ({ page }) => {
   await fakeAudio(page);
   await mockSessions(page);
   await page.goto('/');
   await page.getByRole('button', { name: 'Start conversation' }).click();
   await expect(page.locator('main')).toHaveClass(/phase-listening/);
+  await expect(page.getByRole('img', { name: 'Microphone on' })).toBeVisible();
   await expect(page.locator('#voice-status')).not.toHaveText('Listening — go ahead');
   await emit(page, { type: 'media.output.active', response_id: 'opening' });
   await expect(page.locator('main')).toHaveClass(/phase-speaking/);
   await expect(page.locator('#voice-status')).not.toHaveText('Listening — go ahead');
   await emit(page, { type: 'media.output.quiet', response_id: 'opening' });
+  await expect(page.locator('#voice-status')).toHaveText('Listening — go ahead');
+  await emit(page, { type: 'media.input.active' });
+  await expect(page.locator('#voice-status')).not.toHaveText('Listening — go ahead');
+  await emit(page, { type: 'media.input.quiet' });
   await expect(page.locator('#voice-status')).toHaveText('Listening — go ahead');
   await emit(page, { type: 'media.output.active', response_id: 'reply' });
   await expect(page.locator('main')).toHaveClass(/phase-speaking/);
@@ -2337,3 +2341,111 @@ for (const viewport of [{ width: 1440, height: 1000 }, { width: 390, height: 844
     expect(calls.filter(method => method === 'POST')).toHaveLength(1);
   });
 }
+
+test('voice samples are local, playable without the mic and remembered on reload', async ({ page }, testInfo) => {
+  const calls = await mockSessions(page);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/');
+  await page.getByRole('button', { name: /Voice.*Marin/ }).click();
+  const picker = page.getByRole('dialog', { name: 'Choose a voice' });
+  await expect(picker.getByRole('button', { name: /^Preview/ })).toHaveCount(7);
+  await expect(picker.getByRole('button', { name: 'Stone Irish' })).toBeInViewport();
+  await page.screenshot({ path: testInfo.outputPath('voice-picker.png') });
+  const response = page.waitForResponse('**/voices/halo.wav');
+  await picker.getByRole('button', { name: 'Preview Halo' }).click();
+  expect((await response).ok()).toBe(true);
+  await expect(picker.getByRole('button', { name: 'Stop Halo preview' })).toBeVisible();
+  await picker.getByRole('button', { name: 'Halo British' }).click();
+  await expect(picker).not.toBeVisible();
+  await page.reload();
+  await expect(page.getByRole('button', { name: /Voice.*Halo/ })).toBeVisible();
+  expect(calls).toEqual([]);
+});
+
+test('the selected voice is sent at startup and live captions are opt-in and temporary', async ({ page }) => {
+  await fakeAudio(page);
+  await mockSessions(page);
+  await page.goto('/');
+  await page.getByRole('button', { name: /Voice.*Marin/ }).click();
+  await page.getByRole('button', { name: 'Meridian North American' }).click();
+  const toggle = page.getByRole('button', { name: 'Captions', exact: true });
+  await toggle.click();
+  await page.reload();
+  await expect(toggle).toHaveAttribute('aria-pressed', 'true');
+  const offer = page.waitForRequest(req => req.url().endsWith('/api/session') && req.method() === 'POST');
+  await page.getByRole('button', { name: 'Start conversation' }).click();
+  expect((await offer).headers()['x-news-voice']).toBe('meridian');
+  expect((await offer).headers()['x-news-captions']).toBe('true');
+  const line = page.getByRole('region', { name: 'Live captions' });
+  const say = (role: string, delta: string, start_ms: number) => emitServer(page, {
+    type: 'caption', fragment: { role, delta, start_ms, end_ms: start_ms + 100 },
+  });
+  await say('user', 'Open story', 0);
+  await say('user', ' four', 100);
+  await expect(line).toContainText('Open story four');
+  await expect(line).toContainText('You');
+  await say('assistant', 'The latest reporting', 500);
+  await expect(line).toContainText('FlowPath');
+  await expect(line).not.toContainText('Open story four');
+  await say('user', 'Wait', 470);
+  await expect(line).toContainText('Wait');
+  await expect(line).toContainText('The latest reporting');
+  await page.getByRole('button', { name: /Voice.*Meridian/ }).click();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('dialog')).not.toBeVisible();
+  await expect(page.getByRole('button', { name: 'End conversation' })).toBeVisible();
+  const subscription = page.waitForRequest(req => req.url().endsWith('/api/session/screen') && req.postDataJSON().type === 'captions');
+  await toggle.click();
+  expect((await subscription).postDataJSON().enabled).toBe(false);
+  await expect(line).toHaveCount(0);
+  await toggle.click();
+  await expect(line).not.toContainText('The latest reporting');
+  await page.getByRole('button', { name: 'End conversation' }).click();
+  await expect(line).toHaveCount(0);
+  expect(await page.evaluate(() => JSON.stringify(localStorage))).not.toContain('Open story four');
+});
+
+test('the assistant receives only expanded evidence, retries rejected views and highlights unique visible details', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await fakeAudio(page);
+  await mockSessions(page);
+  const observations: ScreenReport['screen'][] = [];
+  const reports: ScreenReport[] = [];
+  let rejected = false;
+  await page.route('**/api/session/screen', async route => {
+    const data = route.request().postDataJSON();
+    if (data.type === 'observation') {
+      observations.push(data.screen);
+      if (!rejected && data.screen.visibleContent?.some((item: { kind: string }) => item.kind === 'fact')) {
+        rejected = true;
+        return route.fulfill({ status: 409 });
+      }
+    } else if (data.requestId) reports.push(data);
+    await route.fulfill({ status: 204 });
+  });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Start conversation' }).click();
+  await expect(page.locator('main')).toHaveClass(/phase-listening/);
+  await expect.poll(() => observations.at(-1)?.view).toBe('stories');
+  const display = explorationDisplay();
+  await emitServer(page, { type: 'display', display, revision: 1 });
+  const summary = page.locator('.evidence-panel summary');
+  await expect.poll(() => observations.at(-1)?.view).toBe('exploration');
+  expect(observations.at(-1)?.visibleContent?.some(item => item.kind === 'fact')).toBe(false);
+  await summary.click();
+  const fact = page.locator('.evidence-list li').first();
+  await fact.evaluate(el => el.scrollIntoView({ block: 'center', behavior: 'instant' }));
+  const facts = () => observations.filter(obs => obs.visibleContent?.some(item => item.kind === 'fact'));
+  await expect.poll(() => facts().length).toBeGreaterThanOrEqual(2);
+  const entry = facts().at(-1)!.visibleContent!.find(item => item.kind === 'fact')!;
+  expect(entry.sourceIds?.length).toBeGreaterThan(0);
+  const count = observations.length;
+  await emit(page, { type: 'media.input.active' });
+  await expect.poll(() => observations.length).toBeGreaterThan(count);
+  const requestId = randomUUID();
+  await emitServer(page, { type: 'screen_request', requestId, revision: 1, contextKey: screenContextKey(display),
+    detail: { section: entry.section, phrase: entry.text.slice(0, 65) } });
+  await expect.poll(() => reports.find(report => report.requestId === requestId)?.outcome).toBe('ok');
+  await expect.poll(() => fact.evaluate(el => el.getAnimations().some(animation => animation.id === 'voice-reference'))).toBe(true);
+  await page.getByRole('button', { name: 'End conversation' }).click();
+});

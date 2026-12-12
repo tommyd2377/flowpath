@@ -162,6 +162,14 @@ test('an oversized streamed offer is canceled without a provider call', async ()
   assert.equal(calls.length, 0);
 });
 
+test('unknown voice IDs are rejected before any provider call', async () => {
+  const t = setup();
+  const offer = request('POST', { body: OFFER });
+  offer.headers.set('x-news-voice', 'invalid');
+  assert.equal((await t.service.POST(offer)).status, 400);
+  assert.equal(t.calls.length, 0);
+});
+
 test('a successful call uses the configured model and returns only the opaque local session id', async () => {
   const { service, creates } = setup();
   const response = await service.POST(request('POST'));

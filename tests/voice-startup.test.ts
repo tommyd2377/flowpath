@@ -13,3 +13,18 @@ test('no-playback timeout restores the outgoing track and disposal stops only it
   const guard = createStartupAudioGuard({ stream: { getAudioTracks: () => [source as unknown as MediaStreamTrack] }, enabled: true });
   guard.start(); t.mock.timers.tick(10000); assert.equal(clone.enabled, true); assert.equal(source.enabled, true); guard.dispose(); assert.equal(stopped, 1);
 });
+test('an open microphone stays enabled during startup and playback', () => {
+  let stopped = 0;
+  const clone = { enabled: true, stop() { stopped++; } };
+  const source = { enabled: true, clone: () => clone };
+  const guard = createStartupAudioGuard({ stream: { getAudioTracks: () => [source as unknown as MediaStreamTrack] }, enabled: false });
+  guard.start();
+  assert.equal(clone.enabled, true);
+  guard.playbackStarted();
+  assert.equal(clone.enabled, true);
+  guard.setInputEnabled(false);
+  assert.equal(clone.enabled, false);
+  guard.dispose();
+  assert.equal(stopped, 1);
+  assert.equal(source.enabled, true);
+});

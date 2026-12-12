@@ -96,6 +96,7 @@ async function harness(t: TestContext, options: { durationMs?: number; lifetimeM
   if (!address || typeof address === 'string') throw new Error();
   const origin = `http://127.0.0.1:${address.port}`;
   const calls: string[] = [];
+  const voices: string[] = [];
   const selections: { id: string; opening?: boolean }[] = [];
   let releases = 0;
   let claims = 0;
@@ -103,9 +104,10 @@ async function harness(t: TestContext, options: { durationMs?: number; lifetimeM
   server.on('connection', socket => {
     const service = createSessionService({
       hostedConnection: true, apiKey: () => 'fake-test-only', durationMs: options.durationMs ?? 60_000,
-      fetch: async input => {
+      fetch: async (input, init) => {
         const url = String(input); calls.push(url);
         if (url.endsWith('/hangup')) return new Response(null, { status: options.cleanupFails ? 500 : 200 });
+        voices.push(JSON.parse(String(init?.body)).session.audio.output.voice);
         return options.create ? options.create() : answer();
       },
       controlFactory: () => ({
@@ -138,13 +140,14 @@ async function harness(t: TestContext, options: { durationMs?: number; lifetimeM
     if (previous) Object.defineProperty(globalThis, 'window', previous);
     else Reflect.deleteProperty(globalThis, 'window');
   });
-  return { transport, server, calls, selections, origin, done: () => Promise.all(completions), releases: () => releases, claims: () => claims, disconnects: () => disconnects, disconnectReason: () => disconnectReason };
+  return { transport, server, calls, voices, selections, origin, done: () => Promise.all(completions), releases: () => releases, claims: () => claims, disconnects: () => disconnects, disconnectReason: () => disconnectReason };
 }
 
 test('hosted transport carries SDP, event stream, actions and hangup through the same connection', async t => {
   const h = await harness(t);
   assert.equal((await (await h.transport.fetch('/api/session')).json()).ready, true);
-  assert.equal(await (await h.transport.fetch('/api/session', { method: 'POST', body: offer })).text(), offer);
+  assert.equal(await (await h.transport.fetch('/api/session', { method: 'POST', body: offer, headers: { 'X-News-Voice': 'vesper' } })).text(), offer);
+  assert.deepEqual(h.voices, ['vesper']);
   const events = await h.transport.fetch('/api/session/events');
   const reader = events.body!.getReader();
   assert.match(new TextDecoder().decode((await reader.read()).value), /"type":"research"/);

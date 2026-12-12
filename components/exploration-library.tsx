@@ -25,7 +25,7 @@ function dateLabel(value: string) {
 
 function SourceLinks({ sources }: { sources: z.infer<typeof Source>[] }) {
   return sources.length ? <ul className="source-links">{sources.map(source => (
-    <li key={source.id}><a href={source.url} target="_blank" rel="noopener noreferrer" title={source.title}>
+    <li key={source.id} data-screen-kind="source" data-screen-source-ids={JSON.stringify([source.id])}><a href={source.url} target="_blank" rel="noopener noreferrer" title={source.title}>
       {source.domain}<ArrowUpRight aria-hidden="true" size={12} />
     </a></li>
   ))}</ul> : null;
@@ -48,7 +48,7 @@ function ResearchText({ text, limit = 500, expandLabel = 'Show full fact', as = 
 
 function FactList({ facts, sources }: { facts: z.infer<typeof Fact>[]; sources: z.infer<typeof Source>[] }) {
   return <ul className="evidence-list">{facts.map((fact, index) => (
-    <li key={index}><ResearchText key={fact.text} text={fact.text} /><span className="fact-attribution">{fact.sourceIds.map(id => {
+    <li key={index} data-screen-kind="fact" data-screen-source-ids={JSON.stringify(fact.sourceIds.slice(0, 8))}><ResearchText key={fact.text} text={fact.text} /><span className="fact-attribution">{fact.sourceIds.map(id => {
       const source = sources.find(item => item.id === id);
       return source ? <a key={id} href={source.url} target="_blank" rel="noopener noreferrer">{source.domain}<ArrowUpRight aria-hidden="true" size={10} /></a> : null;
     })}</span></li>
@@ -56,7 +56,7 @@ function FactList({ facts, sources }: { facts: z.infer<typeof Fact>[]; sources: 
 }
 
 function TextList({ items, compact = false }: { items: string[]; compact?: boolean }) {
-  return <ul className="detail-list">{items.map((item, index) => <li key={index}>{compact
+  return <ul className="detail-list">{items.map((item, index) => <li key={index} data-screen-kind="text">{compact
     ? <ResearchText key={item} text={item} as="span" expandLabel="Show full detail" /> : item}</li>)}</ul>;
 }
 
@@ -67,7 +67,7 @@ const StoryOverview = defineComponent({
   component: ({ props }) => <motion.header layout layoutId={`story-${props.storyId}`} className={`story-overview${props.compact ? ' story-overview-compact' : ''}`} style={{ borderRadius: 13 }}>
     <div className="section-eyebrow"><Globe2 size={13} aria-hidden="true" /> THE STORY</div>
     <motion.h2 layout="position" layoutId={`story-title-${props.storyId}`} tabIndex={-1}>{props.title}</motion.h2>
-    {props.summary && <motion.p layout="position" className="story-summary" initial={false} animate={{ height: props.compact ? 0 : 'auto', opacity: props.compact ? 0 : 1 }} aria-hidden={props.compact || undefined} style={{ overflow: 'hidden' }}><ResearchText key={props.summary} text={props.summary} as="span" limit={900} expandLabel="Show full context" inactive={props.compact} /></motion.p>}
+    {props.summary && <motion.p layout="position" className="story-summary" data-screen-kind="text" initial={false} animate={{ height: props.compact ? 0 : 'auto', opacity: props.compact ? 0 : 1 }} aria-hidden={props.compact || undefined} style={{ overflow: 'hidden' }}><ResearchText key={props.summary} text={props.summary} as="span" limit={900} expandLabel="Show full context" inactive={props.compact} /></motion.p>}
     <motion.p layout="position" className="story-meta"><span>{props.evidenceLabel}</span>{props.capturedAt && <><span aria-hidden="true">·</span><span>Context from {dateLabel(props.capturedAt)}</span></>}{!props.capturedAt && props.publisher && <><span aria-hidden="true">·</span><span>{props.publisher}</span></>}{!props.capturedAt && props.publishedAt && <><span aria-hidden="true">·</span><span>Published {dateLabel(props.publishedAt)}</span></>}</motion.p>
   </motion.header>,
 });
@@ -96,14 +96,14 @@ const ScenarioDetail = defineComponent({
     const spotlight = useContext(ExplorationSpotlightContext);
     return <motion.section layout layoutId={`path-${props.nodeId}`} data-path-id={props.nodeId} data-spotlight={spotlight === props.nodeId} data-expanded="true" className="scenario-detail" aria-label="Current possibility" style={{ borderRadius: 13 }}>
     <div className="section-eyebrow"><GitBranch size={13} aria-hidden="true" /> THE POSSIBILITY WE’RE EXPLORING</div>
-    <motion.h3 layout="position" layoutId={`path-title-${props.nodeId}`} tabIndex={-1}>{props.title}</motion.h3><p className="scenario-summary">{props.summary}</p>
-    <p className="scenario-reasoning">{props.reasoning}</p>
+    <motion.h3 layout="position" layoutId={`path-title-${props.nodeId}`} tabIndex={-1}>{props.title}</motion.h3><p className="scenario-summary" data-screen-kind="text">{props.summary}</p>
+    <p className="scenario-reasoning" data-screen-kind="text">{props.reasoning}</p>
     <div className="scenario-factors">
       <div><h4>What this assumes</h4><p>{props.assumption}</p></div>
       <div><h4>What to watch</h4><TextList items={props.signals} /></div>
       <div><h4>What could change it</h4><p>{props.lessLikely}</p></div>
     </div>
-    <p className="scenario-horizon"><Clock3 size={12} aria-hidden="true" /> {props.horizon}<span>Conditional scenario, not a prediction</span></p>
+    <p className="scenario-horizon" data-screen-kind="text"><Clock3 size={12} aria-hidden="true" /> {props.horizon}<span>Conditional scenario, not a prediction</span></p>
   </motion.section>;
   },
 });
@@ -157,8 +157,8 @@ const PathComparison = defineComponent({
     const triggerAction = useTriggerAction();
     const busy = useContext(ExplorationBusyContext);
     return <section className="comparison-section" aria-label="Path comparison"><div className="section-eyebrow">SIDE BY SIDE</div><h3>How the possibilities differ</h3>
-      <motion.div layout className="comparison-grid"><AnimatePresence initial={false}>{props.paths.map((path, index) => <motion.article layout className="comparison-card" key={path.id} initial={reduced ? false : { opacity: 0, y: 18 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -10 }} transition={{ ...revealTransition, delay: reduced ? 0 : index * 0.055, layout: layoutTransition }} style={{ borderRadius: 11 }}>
-        <h4>{path.title}</h4><p>{path.summary}</p><dl><dt>Depends on</dt><dd>{path.assumption}</dd><dt>Time horizon</dt><dd>{path.horizon}</dd><dt>Signals to watch</dt><dd><TextList items={path.signals} /></dd></dl>
+      <motion.div layout className="comparison-grid"><AnimatePresence initial={false}>{props.paths.map((path, index) => <motion.article layout className="comparison-card" data-screen-path-id={path.id} key={path.id} initial={reduced ? false : { opacity: 0, y: 18 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -10 }} transition={{ ...revealTransition, delay: reduced ? 0 : index * 0.055, layout: layoutTransition }} style={{ borderRadius: 11 }}>
+        <h4 data-screen-kind="comparison">{path.title}</h4><p data-screen-kind="comparison">{path.summary}</p><dl><dt>Depends on</dt><dd data-screen-kind="comparison">{path.assumption}</dd><dt>Time horizon</dt><dd data-screen-kind="comparison">{path.horizon}</dd><dt>Signals to watch</dt><dd><TextList items={path.signals} /></dd></dl>
         <button className="quiet-button" type="button" disabled={busy} onClick={() => triggerAction(`Explore ${path.title}`, undefined, { type: 'choose_path', params: { nodeId: path.id } })}>Explore this path <ArrowUpRight size={13} aria-hidden="true" /></button>
       </motion.article>)}</AnimatePresence></motion.div>
     </section>;
@@ -168,7 +168,7 @@ const PathComparison = defineComponent({
 const ConversationInsight = defineComponent({
   name: 'ConversationInsight', description: 'A concise visual synthesis of the ongoing conversation, with explicit assumptions.',
   props: z.object({ title: z.string(), summary: z.string(), points: z.array(z.string()), assumptions: z.array(z.string()), signals: z.array(z.string()) }),
-  component: ({ props }) => <section className="conversation-insight" aria-label="Conversation insight"><div className="section-eyebrow">CONVERSATION ANALYSIS</div><h3>{props.title || 'Thinking it through'}</h3>{props.summary && <p className="insight-summary">{props.summary}</p>}{props.points.length > 0 && <TextList items={props.points} />}
+  component: ({ props }) => <section className="conversation-insight" aria-label="Conversation insight"><div className="section-eyebrow">CONVERSATION ANALYSIS</div><h3>{props.title || 'Thinking it through'}</h3>{props.summary && <p className="insight-summary" data-screen-kind="text">{props.summary}</p>}{props.points.length > 0 && <TextList items={props.points} />}
     {(props.assumptions.length > 0 || props.signals.length > 0) && <div className="insight-details">{props.assumptions.length > 0 && <div><h4>Assumptions</h4><TextList items={props.assumptions} /></div>}{props.signals.length > 0 && <div><h4>Signals to watch</h4><TextList items={props.signals} /></div>}</div>}
   </section>,
 });
@@ -198,7 +198,7 @@ const EvidencePanel = defineComponent({
 const ContextNote = defineComponent({
   name: 'ContextNote', description: 'An explanation of incomplete evidence or the boundary of a saved path.',
   props: z.object({ title: z.string(), message: z.string(), continuation: z.boolean().optional() }),
-  component: ({ props }) => <aside className="context-note"><h3>{props.title}</h3><p>{props.message}</p>{props.continuation !== false && <p className="interaction-note">We can keep talking about the wider implications.</p>}</aside>,
+  component: ({ props }) => <aside className="context-note"><h3>{props.title}</h3><p data-screen-kind="text">{props.message}</p>{props.continuation !== false && <p className="interaction-note">We can keep talking about the wider implications.</p>}</aside>,
 });
 
 const ExplorationCanvas = defineComponent({

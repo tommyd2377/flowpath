@@ -10,8 +10,10 @@ import { readExplorationResponse } from './exploration-stream';
 import { ScreenRequestSchema } from './screen-contracts';
 import { handleScreenRequest, observeScreen } from './screen-client';
 import { createPublicSessionTransport, type SessionTransport } from './session-transport';
-import { createStartupAudioGuard, needsStartupAudioGuard, monitorLiveAudio, waitForIce } from './gpt-live/browser';
+import { createStartupAudioGuard, monitorLiveAudio, waitForIce } from './gpt-live/browser';
 import { createLiveIdleTimer, liveIdleMessage } from './gpt-live/idle';
+import { DEFAULT_VOICE, type NewsVoice } from './gpt-live/voices';
+import type { LiveTranscript } from './gpt-live/protocol';
 
 type ResearchStatus = { busy: boolean; message: string; revision: number; catalogPending?: boolean };
 
@@ -25,6 +27,8 @@ type LiveSession = {
   stopMonitor?: () => void;
   audio?: HTMLAudioElement;
   startupAudio?: ReturnType<typeof createStartupAudioGuard>;
+  screenObserver?: ReturnType<typeof observeScreen>;
+  captionUpdate?: Promise<void>;
   setupTimer?: ReturnType<typeof setTimeout>;
   sessionTimer?: ReturnType<typeof setTimeout>;
   disconnectTimer?: ReturnType<typeof setTimeout>;
@@ -71,8 +75,28 @@ export function useVoiceSession() {
   const [sessionActive, setSessionActive] = useState(false);
   const [researchBusy, setResearchBusy] = useState(false);
   const [readyForReply, setReadyForReply] = useState(false);
+  const [captionLines, setCaptionLines] = useState<LiveTranscript[]>([]);
+  const [captionError, setCaptionError] = useState(false);
+  const captionsWanted = useRef(false);
   const offline = useRef<AbortController | null>(null);
   const current = useRef<LiveSession | null>(null);
+  const enableCaptions = useCallback((enabled: boolean) => {
+    captionsWanted.current = enabled;
+    setCaptionLines([]);
+    setCaptionError(false);
+    const session = current.current;
+    if (!session?.sdpReady) return;
+    session.captionUpdate = (session.captionUpdate ?? Promise.resolve()).then(async () => {
+      if (current.current !== session || enabled !== captionsWanted.current) return;
+      const response = await session.transport.fetch('/api/session/screen', {
+        method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Voice-Session': session.id },
+        body: JSON.stringify({ type: 'captions', enabled }), signal: session.controller.signal,
+      });
+      if (!response.ok) throw new Error('Caption preference rejected');
+    }).catch(() => {
+      if (current.current === session && enabled && captionsWanted.current) setCaptionError(true);
+    });
+  }, []);
   const cleanup = useRef(Promise.resolve(true));
   const mounted = useRef(true);
   const revision = useRef(0);
@@ -135,6 +159,8 @@ export function useVoiceSession() {
         showDisplay({ ...display, pendingPathId: null, storyResearch: { ...display.storyResearch, phase: 'failed', error: 'Research stopped when the conversation ended.' } });
       }
       setSessionActive(false);
+      setCaptionLines([]);
+      setCaptionError(false);
       setReadyForReply(false);
       setResearchBusy(false);
       setPhase('idle');
@@ -153,7 +179,7 @@ export function useVoiceSession() {
     }
   }, [stop]);
 
-  const start = useCallback(async (headlineId?: string, briefHeadlines = false) => {
+  const start = useCallback(async (headlineId?: string, briefHeadlines = false, voice: NewsVoice = DEFAULT_VOICE) => {
     if (current.current) {
       if (headlineId) {
         const session = current.current;
@@ -367,9 +393,24 @@ export function useVoiceSession() {
             buffer = buffer.slice(end + 2);
             const data = frame.split('\n').filter((line) => line.startsWith('data:')).map((line) => line.slice(5).trimStart()).join('\n');
             if (!data) continue;
-            let event: { type?: string; busy?: boolean; catalogPending?: boolean; error?: boolean; message?: string; revision?: number; headlineId?: string; display?: unknown };
+            let event: { type?: string; busy?: boolean; catalogPending?: boolean; error?: boolean; message?: string; revision?: number; headlineId?: string; display?: unknown; fragment?: LiveTranscript };
             try { event = JSON.parse(data); } catch { continue; }
             if (!event || typeof event !== 'object' || !alive()) continue;
+            if (event.type === 'caption') {
+              const fragment = event.fragment;
+              if (captionsWanted.current && fragment && (fragment.role === 'user' || fragment.role === 'assistant')
+                && typeof fragment.delta === 'string' && Number.isFinite(fragment.start_ms) && Number.isFinite(fragment.end_ms)) {
+                setCaptionLines(lines => {
+                  // Keep both speakers during overlap, even when a quiet interruption arrives late.
+                  const prior = lines.find(line => line.role === fragment.role);
+                  if (prior && fragment.end_ms < prior.end_ms) return lines;
+                  const prefix = prior && fragment.start_ms - prior.end_ms < 1600 ? prior.delta : '';
+                  const overlap = lines.filter(line => line.role !== fragment.role && line.end_ms > fragment.start_ms);
+                  return [...overlap, { ...fragment, delta: (prefix + fragment.delta).slice(-400) }];
+                });
+              }
+              continue;
+            }
             if (event.type === 'ended') {
               const notice = typeof event.message === 'string' ? event.message : 'Conversation ended. Tap the wave when you’re ready.';
               if (event.error) fail(session, notice);
@@ -457,9 +498,8 @@ export function useVoiceSession() {
       session.startupAudio = createStartupAudioGuard({
         stream,
         onInputChange: updateReplyCue,
-        enabled: briefHeadlines && !headlineId && needsStartupAudioGuard(navigator),
-        debug: new URLSearchParams(window.location.search).get('voiceDebug') === '1',
-        protectionMs: Number(new URLSearchParams(window.location.search).get('voiceStartupMs')),
+        // Let echo cancellation run without silencing early questions on iOS.
+        enabled: false,
       });
       for (const track of stream.getAudioTracks()) {
         track.onended = () => fail(session, 'Microphone access ended. Tap the wave to reconnect.');
@@ -487,12 +527,9 @@ export function useVoiceSession() {
         setOutputAnalyser(output);
         session.stopMonitor = monitorLiveAudio(input, output, state => {
           if (!alive()) return;
-          if (state.outputActive && !session.speaking) {
-            heardAssistantTurn = true;
-            session.startupAudio?.playbackStarted();
-          }
+          if (state.outputActive) heardAssistantTurn = true;
           const inputActive = state.inputActive && Boolean(session.startupAudio?.tracks.some(track => track.enabled));
-          if (inputActive) heardAssistantTurn = false;
+          if (inputActive && !session.userSpeaking) void session.screenObserver?.flush().catch(() => {});
           if (inputActive && displayRef.current?.walkthrough && session.audio) {
             session.suppressWalkthroughAudio = true; session.audio.muted = true;
           }
@@ -530,9 +567,11 @@ export function useVoiceSession() {
       await waitForIce(peer, session.controller.signal);
       if (!alive()) return;
       session.requested = true;
+      const initialCaptions = captionsWanted.current;
       const response = await session.transport.fetch('/api/session', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/sdp', 'X-Voice-Session': session.id, 'X-Voice-Installation': getInstallationId() },
+        headers: { 'Content-Type': 'application/sdp', 'X-Voice-Session': session.id, 'X-Voice-Installation': getInstallationId(),
+          'X-News-Voice': voice, 'X-News-Captions': String(initialCaptions) },
         body: peer.localDescription?.sdp ?? offer.sdp,
         signal: session.controller.signal,
       });
@@ -545,7 +584,8 @@ export function useVoiceSession() {
       const sdp = await response.text();
       if (!alive()) return;
       session.sdpReady = true;
-      observeScreen(() => displayRef.current, (screen, sequence) => session.transport.fetch('/api/session/screen', {
+      if (captionsWanted.current !== initialCaptions) enableCaptions(captionsWanted.current);
+      session.screenObserver = observeScreen(() => displayRef.current, (screen, sequence) => session.transport.fetch('/api/session/screen', {
         method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Voice-Session': session.id },
         body: JSON.stringify({ type: 'observation', screen, sequence }), signal: session.controller.signal,
       }), session.controller.signal);
@@ -570,7 +610,7 @@ export function useVoiceSession() {
               : 'Couldn’t reach the voice service. Check your connection and try again.';
       fail(session, notice);
     }
-  }, [fail, stop, showDisplay]);
+  }, [fail, stop, showDisplay, enableCaptions]);
 
   const act = useCallback(async (action: ExplorationAction) => {
     const session = current.current;
@@ -694,7 +734,7 @@ export function useVoiceSession() {
     mounted.current = true;
     const pagehide = () => stop();
     const keydown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && current.current) stop('Conversation ended. See you in a moment.');
+      if (event.key === 'Escape' && current.current && !document.querySelector('dialog[open]')) stop('Conversation ended. See you in a moment.');
     };
     window.addEventListener('pagehide', pagehide);
     // Ending microphone capture takes priority over embedded UI keyboard handlers.
@@ -707,5 +747,5 @@ export function useVoiceSession() {
     };
   }, [stop]);
 
-  return { phase, message, inputAnalyser, outputAnalyser, start, stop, selectStory, display, act, sessionActive, researchBusy, readyForReply };
+  return { phase, message, inputAnalyser, outputAnalyser, start, stop, selectStory, display, act, sessionActive, researchBusy, readyForReply, captionLines, captionError, enableCaptions };
 }

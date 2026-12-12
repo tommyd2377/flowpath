@@ -24,11 +24,11 @@ function harness(delegate: Parameters<typeof createLiveRuntime>[0]['delegate'], 
   return { live, socket, failures };
 }
 function transcript(socket: Socket, delta: string, start_ms = 0) { socket.frame({ type: 'session.input_transcript.delta', delta, start_ms, end_ms: start_ms + 100 }); }
-function delegate(socket: Socket, id = 'item_task') { socket.frame({ type: 'session.delegation.created', offset_ms: 500, delegation: { id, target: 'client', type: 'delegation' } }); }
+function delegate(socket: Socket, id = 'item_task', offset = 200) { socket.frame({ type: 'session.delegation.created', offset_ms: offset, delegation: { id, target: 'client', type: 'delegation' } }); }
 
 test('Live configuration uses one voice model and client delegation without Realtime fields', () => {
   const config = liveSessionConfig([{ role: 'assistant', text: 'Earlier context' }]);
-  assert.equal(config.model, 'gpt-live-1'); assert.equal(config.store, false); assert.deepEqual(config.delegation, { type: 'client' });
+  assert.equal(config.model, 'gpt-live-1.1'); assert.equal(config.store, false); assert.deepEqual(config.delegation, { type: 'client' });
   assert.equal(config.input[0].content[0].type, 'output_text');
   assert.equal('turn_detection' in config, false); assert.equal('tools' in config, false);
   assert.throws(() => liveSessionUrl('../escape', 'hangup'));
@@ -45,6 +45,62 @@ test('fragments are preserved and only delegation executes work; duplicate IDs e
   assert.equal((jobs[0] as { transcripts: { delta: string }[] }).transcripts.map(x => x.delta).join(''), 'What is this?');
   assert.ok(h.socket.sent.some(x => x.type === 'session.commentary.append' && x.delegation_id === 'item_task'));
   assert.ok(!h.socket.sent.some(x => ['response.create', 'session.start', 'session.update'].includes(String(x.type))));
+  await h.live.close();
+});
+
+test('late transcript fragments are included and a later correction gets its own fresh turn', async () => {
+  const jobs: string[] = [];
+  const h = harness(async context => { jobs.push(context.transcripts.filter(item => item.role === 'user').map(item => item.delta).join('')); return { text: 'Done.' }; });
+  h.socket.frame({ type: 'session.input_transcript.delta', delta: 'Open story', start_ms: 100, end_ms: 700 });
+  delegate(h.socket, 'first', 1000);
+  h.socket.frame({ type: 'session.input_transcript.delta', delta: ' four', start_ms: 700, end_ms: 1000 });
+  await new Promise(resolve => setTimeout(resolve, 400));
+  assert.deepEqual(jobs, ['Open story four']);
+  delegate(h.socket, 'second', 2400);
+  h.socket.frame({ type: 'session.input_transcript.delta', delta: ' Actually, go back', start_ms: 1800, end_ms: 2400 });
+  await new Promise(resolve => setTimeout(resolve, 400));
+  assert.deepEqual(jobs, ['Open story four', 'Open story four Actually, go back']);
+  await h.live.close();
+});
+
+test('speech still in progress gets time for the last word even without a timestamp gap', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const jobs: string[] = [];
+  const h = harness(async context => {
+    jobs.push(context.transcripts.map(item => item.delta).join(''));
+    return { text: 'Done.' };
+  });
+  h.live.observeAudio({ inputActive: true, outputActive: false });
+  transcript(h.socket, 'Open story'); delegate(h.socket, 'first', 100);
+  t.mock.timers.tick(200);
+  assert.deepEqual(jobs, []);
+  transcript(h.socket, ' four', 100);
+  t.mock.timers.tick(150); await flush();
+  assert.deepEqual(jobs, ['Open story four']);
+  const closed = h.live.close(); t.mock.timers.tick(10); await closed;
+});
+
+test('a missing new transcript never repeats the previous request', async () => {
+  let calls = 0;
+  const h = harness(async () => { calls++; return { text: 'Done.' }; });
+  transcript(h.socket, 'First request'); delegate(h.socket); await flush();
+  delegate(h.socket, 'missing', 2000);
+  await new Promise(resolve => setTimeout(resolve, 400));
+  assert.equal(calls, 1);
+  assert.ok(h.socket.sent.some(item => item.delegation_id === 'missing' && String(item.content).includes('repeat')));
+  await h.live.close();
+});
+
+test('a newer delegation supersedes a waiting request without reusing its speech', async () => {
+  const jobs: string[] = [];
+  const h = harness(async context => { jobs.push(context.transcripts.filter(item => item.role === 'user').map(item => item.delta).join('')); return { text: 'Done.' }; });
+  transcript(h.socket, 'Old request');
+  delegate(h.socket, 'old', 1000);
+  delegate(h.socket, 'new', 2000);
+  h.socket.frame({ type: 'session.input_transcript.delta', delta: ' Correction', start_ms: 1800, end_ms: 2000 });
+  await new Promise(resolve => setTimeout(resolve, 400));
+  assert.deepEqual(jobs, ['Old request Correction']);
+  assert.ok(!h.socket.sent.some(item => item.delegation_id === 'old' && item.type === 'session.commentary.append'));
   await h.live.close();
 });
 

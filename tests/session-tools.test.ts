@@ -98,16 +98,28 @@ test('ending voice during a slow visual action body prevents dispatch', async ()
   assert.equal(t.actions.length, 0);
 });
 
-test('the status stream carries structured visuals without audio or conversation transcripts', async () => {
+test('the status stream carries captions only for an opted-in session and stops immediately on opt-out', async () => {
   const t = setup();
   await t.service.POST(request('', 'POST', sdp));
   const reader = (await t.service.EVENTS(request('/events'))).body!.getReader();
   await reader.read();
+  const caption = { type: 'caption', fragment: { role: 'user', delta: 'Open story four', start_ms: 0, end_ms: 200 } } as const;
+  for (const listener of t.listeners) listener(caption);
   const display = { ...emptyDisplay(3), insight: { title: 'Potential effects', summary: 'If the proposal passes, institutions may adapt.', points: [], assumptions: ['Approval is hypothetical.'], signals: [] } };
   for (const listener of t.listeners) listener({ type: 'display', display, revision: 3 });
   const frame = new TextDecoder().decode((await reader.read()).value);
   assert.deepEqual(JSON.parse(frame.slice(6)), { type: 'display', display, revision: 3 });
   assert.doesNotMatch(frame, /audio|transcript|fake-local-test-key/);
+  for (const enabled of [true, false]) {
+    const body = JSON.stringify({ type: 'captions', enabled });
+    assert.equal((await t.service.SCREEN(request('/screen', 'POST', body))).status, 204);
+    for (const listener of t.listeners) {
+      listener(caption);
+      if (!enabled) listener({ type: 'display', display, revision: 3 });
+    }
+    const received = JSON.parse(new TextDecoder().decode((await reader.read()).value).slice(6));
+    assert.deepEqual(received, enabled ? caption : { type: 'display', display, revision: 3 });
+  }
   await reader.cancel();
   await t.service.DELETE(request('', 'DELETE'));
 });
@@ -265,7 +277,7 @@ test('screen acknowledgments require the active local session and bounded struct
   for (const invalid of ['{', '{}', JSON.stringify({ ...screenReport, transcript: 'not allowed' }), JSON.stringify({ ...screenReport, screen: { ...screenReport.screen, availableSections: ['injected'] } })]) {
     assert.equal((await t.service.SCREEN(request('/screen', 'POST', invalid))).status, 400);
   }
-  assert.equal((await t.service.SCREEN(request('/screen', 'POST', 'x'.repeat(8193)))).status, 413);
+  assert.equal((await t.service.SCREEN(request('/screen', 'POST', 'x'.repeat(24_577)))).status, 413);
   assert.equal(t.screens.length, 0);
   assert.equal((await t.service.SCREEN(request('/screen', 'POST', body))).status, 204);
   assert.deepEqual(t.screens, [screenReport]);

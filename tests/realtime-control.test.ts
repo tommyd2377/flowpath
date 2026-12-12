@@ -157,9 +157,12 @@ test('an explicitly requested news briefing is screen-confirmed, advances after 
 });
 
 test('a briefing requested while the user finishes speaking begins when the microphone becomes quiet', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
   const h = await setup([liveTool('start_news_briefing', {})]); t.after(() => h.control.close());
   h.control.observeAudio?.({ inputActive: true, outputActive: false });
   h.socket.user('Give me a briefing'); await flushLive();
+  assert.equal(h.requests.length, 0);
+  t.mock.timers.tick(350); await flushLive();
   const report = openingReport(h);
   h.control.observeAudio?.({ inputActive: true, outputActive: false });
   assert.equal(h.control.reportScreen?.(report), true); await flushLive();
@@ -671,6 +674,8 @@ test('interrupting a guide permits a flexible analysis card and never resumes th
   h.control.observeAudio?.({ inputActive: true, outputActive: true });
   assert.equal(latestDisplay(h).walkthrough, undefined);
   h.socket.user('What if the situation develops differently?'); await flushLive();
+  assert.equal(h.requests.length, 0);
+  t.mock.timers.tick(350); await flushLive();
   assert.equal(latestDisplay(h).insight?.title, insight.title);
   const count = speech(h).length;
   h.socket.frame({ type: 'session.output_transcript.delta', delta: walkthroughScript(map.choices[0], 0), start_ms: 0, end_ms: 100 });
@@ -714,4 +719,75 @@ test('a user question cancels the pending walkthrough offer while keeping conver
   h.control.observeAudio?.({ inputActive: false, outputActive: false });
   h.control.observeAudio?.({ inputActive: true, outputActive: false });
   t.mock.timers.tick(600); assert.ok(!speech(h).some(frame => String(frame.content).includes('go through these possibilities')));
+});
+
+test('a question uses only a recent, acknowledged screen from the active briefing', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: 1_000_000 });
+  const h = await setup();
+  t.after(() => h.control.close());
+  h.control.act?.({ type: 'start_briefing' });
+  await flushLive();
+  const report = openingReport(h);
+  assert.equal(h.control.reportScreen?.(report), true);
+  await flushLive();
+  const snapshot = report.screen;
+  assert.equal(h.control.observeScreen?.(snapshot, 1), true);
+  assert.equal(h.control.observeScreen?.({ ...snapshot, storyCatalogId: randomUUID() }, 2), false);
+  assert.equal(h.control.observeScreen?.({ ...snapshot, hidden: true }, 1), false);
+  const latestContext = () => JSON.parse((h.requests.at(-1)!.input as { content: string }[])[0].content);
+  h.socket.user('What is the first visible story?', 'visible');
+  await flushLive();
+  assert.equal(latestContext().currentScreen.visibleStories[0].storyId, snapshot.visibleStoryIds[0]);
+  t.mock.timers.tick(8_001);
+  h.socket.user('Which story is visible now?', 'expired');
+  await flushLive();
+  assert.equal(latestContext().currentScreen, undefined);
+  assert.equal(h.control.observeScreen?.({ ...snapshot, hidden: true }, 3), true);
+  h.socket.user('And now?', 'hidden');
+  await flushLive();
+  assert.equal(latestContext().currentScreen, undefined);
+});
+
+for (const outcome of ['view_changed', 'hidden'] as const) {
+  test(`a fresh screen read omits the reporting when the page is ${outcome}`, async t => {
+    const h = await setup([liveTool('get_screen', {})]);
+    t.after(() => h.control.close());
+    h.control.act?.({ type: 'start_briefing' });
+    await flushLive();
+    const report = openingReport(h);
+    h.control.reportScreen?.(report);
+    await flushLive();
+    h.socket.user('What is on the screen?');
+    await flushLive();
+    const request = h.events.findLast(event => event.type === 'screen_request');
+    assert.ok(request?.type === 'screen_request' && !request.catalog);
+    h.control.reportScreen?.({ requestId: request.requestId, outcome: 'ok', screen: {
+      ...report.screen, ...(outcome === 'hidden' ? { hidden: true } : { storyCatalogId: randomUUID() }),
+      visibleContent: [{ section: 'stories', kind: 'text', text: 'Obsolete screen detail' }],
+    } });
+    await flushLive();
+    const answer = JSON.parse((h.requests[1].input as { output: string }[]).at(-1)!.output);
+    assert.equal(answer.outcome, outcome);
+    assert.equal(answer.screen, undefined);
+  });
+}
+
+test('the detail spotlight waits for a browser match before the next answer', async t => {
+  const detail = { section: 'EvidencePanel', phrase: 'published its report' };
+  const h = await setup([liveTool('spotlight_detail', detail)]);
+  t.after(() => h.control.close());
+  h.socket.user('What does this paragraph mean?');
+  await flushLive();
+  const request = h.events.findLast(event => event.type === 'screen_request');
+  assert.ok(request?.type === 'screen_request');
+  assert.deepEqual(request.detail, detail);
+  assert.equal(h.requests.length, 1);
+  assert.equal(h.control.reportScreen?.({ requestId: request.requestId, outcome: 'section_unavailable', screen: {
+    contextKey: request.contextKey, view: 'stories', hidden: false, width: 390, height: 844, scrollY: 0,
+    atTop: true, atBottom: false, visibleStoryIds: [], fullyVisibleStoryIds: [], availableSections: [], visibleSections: [],
+  } }), true);
+  await flushLive();
+  assert.equal(h.requests.length, 2);
+  assert.match(JSON.stringify(h.requests[1].input), /section_unavailable/);
+  assert.equal(h.selected.length, 0);
 });

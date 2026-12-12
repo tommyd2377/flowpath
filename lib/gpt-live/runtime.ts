@@ -39,9 +39,10 @@ export function createLiveRuntime(options: LiveRuntimeOptions) {
   let open = false, enabled = false, closing = false, finished = false;
   let task: AbortController | undefined, epoch = 0, sequence = 0;
   const usage: LiveUsage = { finalized: false };
-  let pending: string | undefined;
+  let pending: { id: string; offset?: number } | undefined;
   let audio: LiveAudioState = { inputActive: false, outputActive: false };
   const transcripts: LiveTranscript[] = [];
+  let userFragments = 0, dispatchedFragments = 0, reservedFragments = 0;
   const seen = new Set<string>(), delegations = new Set<string>();
   let resolveReady!: () => void, rejectReady!: (error: Error) => void, resolveClosed!: (usage: LiveUsage) => void;
   const ready = new Promise<void>((resolve, reject) => { resolveReady = resolve; rejectReady = reject; });
@@ -89,11 +90,19 @@ export function createLiveRuntime(options: LiveRuntimeOptions) {
     return closed;
   }
   function abort() { void close(); }
-  async function run(id: string) {
-    if (!enabled || closing) { pending = id; return; }
-    // Reject status/backchannel or stale delegations before touching active work.
-    if (options.acceptDelegation?.(id) === false) return;
+  async function run(id: string, offset?: number) {
+    if (!enabled || closing) { pending = { id, offset }; return; }
+    // Give a missing transcript time to arrive before considering this a
+    // request. Never reuse an earlier utterance for a new delegation.
+    const needsTranscript = userFragments <= Math.max(dispatchedFragments, reservedFragments);
+    const latestUser = transcripts.findLast(item => item.role === 'user' && item.delta.trim());
+    // offset is the event time, so allow normal timing differences. A large
+    // gap indicates that recent transcript fragments might still be in flight.
+    const transcriptMayBeLate = offset !== undefined && latestUser !== undefined && offset - latestUser.end_ms > 150;
+    if (!needsTranscript && options.acceptDelegation?.(id) === false) return;
     task?.abort();
+    const previousReservation = reservedFragments;
+    reservedFragments = userFragments;
     const controller = new AbortController(); task = controller;
     const version = ++epoch;
     const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(options.taskTimeoutMs ?? 35_000)]);
@@ -102,6 +111,16 @@ export function createLiveRuntime(options: LiveRuntimeOptions) {
     signal.addEventListener('abort', rejectAbort, { once: true });
     options.onBusy?.(true);
     try {
+      if (needsTranscript || transcriptMayBeLate || audio.inputActive) {
+        await Promise.race([new Promise<void>(resolve => setTimeout(resolve, 350)), aborted]);
+        signal.throwIfAborted();
+        if (needsTranscript && options.acceptDelegation?.(id) === false) return;
+      }
+      if (userFragments <= Math.max(dispatchedFragments, needsTranscript ? previousReservation : 0)) {
+        append('commentary', 'Please repeat what you would like help with.', id);
+        return;
+      }
+      dispatchedFragments = userFragments;
       // A delegation is a task signal, not text. Preserve exact transcript fragments.
       const context = { history: options.history ?? [], transcripts: transcripts.map(item => ({ ...item })),
         report: (kind: 'thinking' | 'commentary', text: string) => { if (!closing && version === epoch && !signal.aborted) append(kind, text, id); } };
@@ -148,6 +167,7 @@ export function createLiveRuntime(options: LiveRuntimeOptions) {
           || !Number.isFinite(event.start_ms) || !Number.isFinite(event.end_ms) || event.start_ms < 0 || event.end_ms < event.start_ms) throw new Error();
         const fragment: LiveTranscript = { role: event.type === 'session.input_transcript.delta' ? 'user' : 'assistant', delta: event.delta, start_ms: event.start_ms, end_ms: event.end_ms };
         transcripts.push(fragment);
+        if (fragment.role === 'user' && fragment.delta.trim()) userFragments++;
         while (transcripts.length > 512 || transcripts.reduce((n, item) => n + item.delta.length, 0) > 32_000) transcripts.shift();
         options.onTranscript?.(fragment);
       } else if (event.type === 'session.delegation.created') {
@@ -156,7 +176,8 @@ export function createLiveRuntime(options: LiveRuntimeOptions) {
         if (delegations.has(delegation.id)) return;
         if (delegations.size >= 64) { fatal('This conversation has reached its task limit.'); return; }
         delegations.add(delegation.id);
-        void run(delegation.id);
+        const offset = typeof event.offset_ms === 'number' && Number.isFinite(event.offset_ms) && event.offset_ms >= 0 ? event.offset_ms : undefined;
+        void run(delegation.id, offset);
       }
       // Reflected audio and acknowledgments are not playback-completion events.
     } catch { fatal('The voice service returned an invalid event.'); }
@@ -167,7 +188,7 @@ export function createLiveRuntime(options: LiveRuntimeOptions) {
   if (options.signal?.aborted) abort();
   return {
     ready, closed, close, append,
-    start() { if (closing || enabled) return; enabled = true; append('instructions', 'The application is ready. Listen and respond to the caller now.'); if (pending) { const id = pending; pending = undefined; void run(id); } },
+    start() { if (closing || enabled) return; enabled = true; append('instructions', 'The application is ready. Listen and respond to the caller now.'); if (pending) { const item = pending; pending = undefined; void run(item.id, item.offset); } },
     interrupt() { task?.abort(); task = undefined; epoch++; pending = undefined; options.onBusy?.(false); append('instructions', 'Stop speaking now. The user changed the page or task. Discard the previous pending answer and use the new application context.'); },
     observeAudio(next: LiveAudioState) { audio = next; },
     get audio() { return audio; },

@@ -1,4 +1,4 @@
-import { SCREEN_SECTIONS, catalogScreenReady, pathScreenReady, screenContextKey, type ScreenReport, type ScreenRequest } from './screen-contracts';
+import { SCREEN_SECTIONS, catalogScreenReady, limitVisibleContent, pathScreenReady, screenContextKey, type ScreenReport, type ScreenRequest } from './screen-contracts';
 import type { ExplorationDisplay } from './visual-contracts';
 
 type Section = typeof SCREEN_SECTIONS[number];
@@ -22,6 +22,16 @@ function contentElements() {
     .filter(element => !element.closest('[aria-hidden="true"], [inert]') && element.getBoundingClientRect().height > 0);
   return { sections, cards, paths };
 }
+
+function visibleDetails(element: HTMLElement, area: ReturnType<typeof pageGeometry>) {
+  return Array.from(element.querySelectorAll<HTMLElement>('[data-screen-kind]')).filter(item => {
+    if (item.closest('[aria-hidden="true"], [inert], details:not([open])')) return false;
+    const box = item.getBoundingClientRect();
+    return box.width > 0 && box.height > 0 && box.right > 0 && box.left < area.width
+      && Math.min(box.bottom, area.visibleBottom) - Math.max(box.top, area.visibleTop) >= Math.min(24, box.height);
+  });
+}
+
 export function readScreen(display: ExplorationDisplay | null): ScreenReport['screen'] {
   const area = pageGeometry();
   const { sections, cards, paths } = contentElements();
@@ -33,9 +43,16 @@ export function readScreen(display: ExplorationDisplay | null): ScreenReport['sc
   };
   const visibleCards = cards.filter(card => visible(card));
   const visiblePaths = paths.filter(path => visible(path));
-  const focused = (elements: HTMLElement[]) => elements.find(element => element.contains(document.activeElement))
-    ?? elements.find(element => element.dataset.spotlight === 'true')
-    ?? elements.find(element => element.dataset.expanded === 'true');
+  const focused = (elements: HTMLElement[]) => {
+    const readable = elements.filter(element => {
+      const box = element.getBoundingClientRect();
+      const overlap = Math.min(box.bottom, area.visibleBottom) - Math.max(box.top, area.visibleTop);
+      return overlap >= Math.min(box.height, area.visibleBottom - area.visibleTop) / 2;
+    });
+    return readable.find(element => element.contains(document.activeElement))
+      ?? readable.find(element => element.dataset.spotlight === 'true')
+      ?? readable.find(element => element.dataset.expanded === 'true');
+  };
   const primary = sections.filter(item => visible(item.element)).sort((a, b) => {
     const overlap = (element: HTMLElement) => {
       const box = element.getBoundingClientRect();
@@ -43,6 +60,27 @@ export function readScreen(display: ExplorationDisplay | null): ScreenReport['sc
     };
     return overlap(b.element) - overlap(a.element);
   })[0];
+  const selection = document.getSelection?.();
+  const visibleContent = sections.flatMap(({ element, name }) =>
+    visibleDetails(element, area).flatMap<NonNullable<ScreenReport['screen']['visibleContent']>[number]>(item => {
+      const kind = item.dataset.screenKind;
+      if (kind !== 'text' && kind !== 'fact' && kind !== 'source' && kind !== 'comparison') return [];
+      const text = item.innerText.trim().slice(0, 600);
+      if (!text) return [];
+      let sourceIds: string[] | undefined;
+      if (item.dataset.screenSourceIds) {
+        try {
+          const parsed: unknown = JSON.parse(item.dataset.screenSourceIds);
+          if (Array.isArray(parsed)) sourceIds = parsed.filter((id): id is string => typeof id === 'string').map(id => id.slice(0, 120)).slice(0, 8);
+        } catch { /* Ignore malformed attributes. */ }
+      }
+      const pathId = item.closest<HTMLElement>('[data-screen-path-id]')?.dataset.screenPathId
+        ?? item.closest<HTMLElement>('[data-path-id]')?.dataset.pathId;
+      const selected = selection && !selection.isCollapsed && item.contains(selection.anchorNode) && item.contains(selection.focusNode);
+      return [{ section: name, kind, text, ...(sourceIds ? { sourceIds } : {}),
+        ...(selected || item.contains(document.activeElement) ? { focused: true } : {}),
+        ...(pathId && /^[a-f0-9-]{36}$/i.test(pathId) ? { pathId } : {}) }];
+    })).slice(0, 20);
   const storyCatalogId = sections.find(item => item.name === 'stories')?.element.dataset.storyCatalogId;
   return {
     contextKey: screenContextKey(display), view: display?.view ?? 'stories', width: area.width, height: area.height,
@@ -61,6 +99,7 @@ export function readScreen(display: ExplorationDisplay | null): ScreenReport['sc
     expandedPathIds: visiblePaths.filter(path => path.dataset.expanded === 'true').map(path => path.dataset.pathId!).slice(0, 6),
     visibleSections: sections.filter(item => visible(item.element)).map(item => item.name),
     availableSections: sections.map(item => item.name),
+    visibleContent: limitVisibleContent(visibleContent),
   };
 }
 
@@ -71,6 +110,21 @@ export async function handleScreenRequest(request: ScreenRequest, getDisplay: ()
   const report = (outcome: ScreenReport['outcome']): ScreenReport => ({ requestId: request.requestId, outcome, screen: readScreen(getDisplay()) });
   if (screenContextKey(getDisplay()) !== request.contextKey) return report('view_changed');
   if (document.visibilityState === 'hidden') return report('hidden');
+  if (request.detail) {
+    const { section, phrase } = request.detail;
+    const area = pageGeometry();
+    const matches = contentElements().sections.filter(item => item.name === section)
+      .flatMap(item => visibleDetails(item.element, area))
+      .filter(item => item.innerText.trim().slice(0, 600).includes(phrase));
+    if (matches.length !== 1) return report('section_unavailable');
+    const target = matches[0];
+    const highlight = target.animate({ backgroundColor: ['#36599480', '#36599480', 'transparent'], offset: [0, 0.8, 1] },
+      { duration: 6500, id: 'voice-reference' });
+    const cancel = () => highlight.cancel();
+    signal.addEventListener('abort', cancel, { once: true });
+    highlight.onfinish = highlight.oncancel = () => signal.removeEventListener('abort', cancel);
+    return report('ok');
+  }
   if (request.catalog || request.pathId) {
     // A current display reference is not proof that React has committed it.
     // Confirm the DOM's catalog marker, every card, and the first readable card.
@@ -198,22 +252,32 @@ export function observeScreen(getDisplay: () => ExplorationDisplay | null, publi
   let timer: ReturnType<typeof setTimeout> | undefined;
   let last = '';
   let sequence = 0;
-  let publishing = false;
-  const send = async () => {
+  let publishing: Promise<void> | undefined;
+  let failures = 0;
+  const send = async (force = false) => {
     timer = undefined;
     if (signal.aborted) return;
-    if (publishing) { schedule(); return; }
+    while (publishing) { await publishing.catch(() => {}); if (signal.aborted) return; }
     const screen = readScreen(getDisplay());
     const serialized = JSON.stringify(screen);
-    if (serialized === last) return;
-    last = serialized;
-    publishing = true;
-    try { await publish(screen, ++sequence); } catch { /* A later changed snapshot can refresh context. */ }
-    finally { publishing = false; }
+    if (!force && serialized === last) return;
+    const operation = (async () => {
+      const response = await publish(screen, ++sequence);
+      if (response instanceof Response && !response.ok) throw new Error('Screen observation was rejected.');
+      last = serialized;
+      failures = 0;
+    })();
+    publishing = operation;
+    try { await operation; }
+    catch (error) {
+      last = ''; // A forced report can fail even when the view hasn't changed.
+      if (++failures <= 3) schedule(500 * failures);
+      throw error;
+    } finally { if (publishing === operation) publishing = undefined; }
   };
-  const schedule = () => { if (!signal.aborted && !timer) timer = setTimeout(() => { void send(); }, 200); };
-  const mutations = new MutationObserver(schedule);
-  const resize = new ResizeObserver(schedule);
+  const schedule = (delay = 200) => { if (!signal.aborted && !timer) timer = setTimeout(() => { void send().catch(() => {}); }, delay); };
+  const mutations = new MutationObserver(() => schedule());
+  const resize = new ResizeObserver(() => schedule());
   const main = document.querySelector('main');
   if (main) {
     mutations.observe(main, { subtree: true, childList: true, attributes: true, attributeFilter: ['data-spotlight', 'data-expanded', 'aria-hidden', 'data-view', 'aria-busy', 'open'] });
@@ -223,25 +287,27 @@ export function observeScreen(getDisplay: () => ExplorationDisplay | null, publi
     const dashboard = main.querySelector('.dashboard-stage');
     if (dashboard) resize.observe(dashboard);
   }
-  window.addEventListener('scroll', schedule, { passive: true });
-  window.addEventListener('resize', schedule);
-  window.visualViewport?.addEventListener('resize', schedule);
-  document.addEventListener('visibilitychange', schedule);
-  document.addEventListener('focusin', schedule);
-  document.addEventListener('focusout', schedule);
-  document.addEventListener('toggle', schedule, true);
-  window.addEventListener('scrollend', schedule);
-  window.addEventListener('voice-layout', schedule);
+  const changed = () => schedule();
+  window.addEventListener('scroll', changed, { passive: true });
+  window.addEventListener('resize', changed);
+  window.visualViewport?.addEventListener('resize', changed);
+  document.addEventListener('visibilitychange', changed);
+  document.addEventListener('focusin', changed);
+  document.addEventListener('focusout', changed);
+  document.addEventListener('toggle', changed, true);
+  window.addEventListener('scrollend', changed);
+  window.addEventListener('voice-layout', changed);
   const stop = () => {
     clearTimeout(timer); mutations.disconnect(); resize.disconnect();
-    window.removeEventListener('scroll', schedule); window.removeEventListener('resize', schedule);
-    window.visualViewport?.removeEventListener('resize', schedule);
-    document.removeEventListener('visibilitychange', schedule);
-    document.removeEventListener('focusin', schedule); document.removeEventListener('focusout', schedule);
-    document.removeEventListener('toggle', schedule, true); window.removeEventListener('scrollend', schedule);
-    window.removeEventListener('voice-layout', schedule);
+    window.removeEventListener('scroll', changed); window.removeEventListener('resize', changed);
+    window.visualViewport?.removeEventListener('resize', changed);
+    document.removeEventListener('visibilitychange', changed);
+    document.removeEventListener('focusin', changed); document.removeEventListener('focusout', changed);
+    document.removeEventListener('toggle', changed, true); window.removeEventListener('scrollend', changed);
+    window.removeEventListener('voice-layout', changed);
     signal.removeEventListener('abort', stop);
   };
   signal.addEventListener('abort', stop, { once: true });
   if (signal.aborted) stop(); else schedule();
+  return { flush: async () => { clearTimeout(timer); timer = undefined; await send(true); } };
 }
