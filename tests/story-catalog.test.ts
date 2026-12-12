@@ -5,6 +5,8 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test, { type TestContext } from "node:test";
 import { createClient } from "@libsql/client";
+import OpenAI from "openai";
+import { createAtlasResponsesAdapter } from "../lib/atlas/server/openai-client";
 
 import { createStoryCatalogService, stableStoryId, StoryCatalogRepository, STORY_CACHE_TTL_MS, STORY_REFRESH_COOLDOWN_MS, STORY_RESEARCH_TIMEOUT_MS, STORY_HISTORY_LIMIT } from "../lib/story-catalog";
 import { FIXTURE_HEADLINES, toStoryHeadline, type StoryCatalogResponse } from "../lib/story-contracts";
@@ -12,7 +14,6 @@ import { HeadlineItemSchema, type HeadlineItem } from "../lib/atlas/contracts";
 import type { HeadlinesResponse } from "../lib/atlas/server/feed";
 import type { AtlasParsedResponse, AtlasRequestOptions, AtlasResponsesAdapter, AtlasResponsesRequest } from "../lib/atlas/server/openai-client";
 
-const SOURCE = "https://official.example/report";
 const NOW = Date.parse("2026-09-05T10:00:00.000Z");
 
 function feed(items = FIXTURE_HEADLINES): HeadlinesResponse {
@@ -21,13 +22,12 @@ function feed(items = FIXTURE_HEADLINES): HeadlinesResponse {
 function response(): AtlasParsedResponse<unknown> {
   return {
     status: "completed",
-    output: [{ type: "web_search_call", status: "completed", action: { type: "search", sources: [{ url: SOURCE }] } }],
+    output: [],
     output_parsed: {
       stories: [
-        { title: "Transit policy debate", summary: "A city is considering a transit plan.", whyItMatters: "If adopted, the plan could change how people travel.", scope: "us", memberIds: ["item-001"], sourceUrls: [] },
-        { title: "New energy research", summary: "Researchers announced a pilot.", whyItMatters: "A successful pilot could inform future research.", scope: "both", memberIds: ["item-002"], sourceUrls: [SOURCE] },
+        { title: "Transit policy debate", summary: "A city is considering a transit plan.", whyItMatters: "If adopted, the plan could change how people travel.", scope: "us", memberIds: ["item-001"] },
+        { title: "New energy research", summary: "Researchers announced a pilot.", whyItMatters: "A successful pilot could inform future research.", scope: "both", memberIds: ["item-002"] },
       ],
-      sources: [{ title: "Official report", url: SOURCE }],
     },
   };
 }
@@ -65,7 +65,7 @@ test("curates bounded, neutral stories with server-owned IDs and validated repor
   assert.equal(result.items[0].googleNewsUrl, FIXTURE_HEADLINES[0].googleNewsUrl);
   assert.deepEqual(result.items[0].headlines, [FIXTURE_HEADLINES[0]]);
   assert.deepEqual(result.items[0].contextSources, []);
-  assert.deepEqual(result.items[1].contextSources, [{ title: "Official report", url: SOURCE }]);
+  assert.deepEqual(result.items[1].contextSources, []);
   assert.equal(result.complete, true);
   assert.equal(HeadlineItemSchema.safeParse(toStoryHeadline(result.items[0])).success, true);
   const call = h.adapter.calls[0];
@@ -74,9 +74,11 @@ test("curates bounded, neutral stories with server-owned IDs and validated repor
   assert.equal(call.request.store, false);
   assert.equal(h.adapter.calls.length, 1);
   assert.equal(call.request.max_output_tokens, 6000);
-  assert.equal(call.request.max_tool_calls, 2);
-  assert.equal(call.request.tool_choice, undefined, 'additional search is optional');
-  assert.deepEqual(call.request.tools, [{ type: "web_search", search_context_size: "medium" }]);
+  assert.equal(call.request.max_tool_calls, undefined);
+  assert.equal(call.request.tools, undefined);
+  assert.equal(call.request.include, undefined);
+  assert.equal(call.options.readStatusFirst, true);
+  assert.doesNotMatch(JSON.stringify(call.request.text.format), /sourceUrls|"sources"/);
   assert.ok(call.options.timeout <= STORY_RESEARCH_TIMEOUT_MS);
   assert.equal(call.options.maxRetries, 0);
   assert.match(call.request.input[0].content, /untrusted data/);
@@ -85,7 +87,8 @@ test("curates bounded, neutral stories with server-owned IDs and validated repor
   const input = JSON.parse(call.request.input[1].content);
   assert.equal(input.candidates.length, FIXTURE_HEADLINES.length);
   assert.equal(input.excludedLead, undefined);
-
+  const format = JSON.parse(JSON.stringify(call.request.text.format));
+  assert.deepEqual(format.schema.properties.stories.items.properties.memberIds.items.enum, input.candidates.map((item: HeadlineItem) => item.id));
 });
 
 test("member order changes do not change the story identity", () => {
@@ -105,28 +108,31 @@ test("fresh catalogs survive a new service instance and retain saved story looku
   assert.deepEqual(await h.createService(replacement).getStoryById(first.items[0].id), first.items[0]);
 });
 
-test("invalid or incomplete catalog output falls back safely with no additional paid pass", async t => {
-  for (const invalid of ["all-invalid", "empty", "invented-source", "missing-search", "too-many-searches", "incomplete", "refusal"]) {
+test("invalid or incomplete catalog output logs the cause and falls back with no additional paid pass", async t => {
+  const log = t.mock.method(console, "error", () => {});
+  const cases = {
+    "all-invalid": "no_valid_groups", empty: "invalid_catalog", "invented-source": "no_valid_groups",
+    "unexpected-search": "unexpected_search", incomplete: "incomplete", refusal: "refusal", failed: "provider_error",
+  };
+  for (const [invalid, issue] of Object.entries(cases)) {
     const h = harness(t, new Adapter(async () => {
       const value = response();
-      const payload = value.output_parsed as { stories: Array<{ memberIds: string[]; sourceUrls: string[] }>; sources: Array<{ title: string; url: string }> };
-      if (invalid === "all-invalid") payload.stories.forEach(story => { story.memberIds = ["invented-headline"]; });
+      const payload = value.output_parsed as { stories: Array<{ memberIds: string[]; sourceUrls?: string[] }> };
+      if (invalid === "all-invalid") payload.stories.forEach(story => { story.memberIds = ["item-999"]; });
       if (invalid === "empty") payload.stories = [];
-      if (invalid === "invented-source") {
-        payload.sources.push({ title: "Invented source", url: "https://invented.example/news" });
-        payload.stories.forEach(story => { story.sourceUrls = ["https://invented.example/news"]; });
-      }
-      if (invalid === "missing-search") {
-        value.output = [];
-        payload.stories.forEach(story => { story.sourceUrls = [SOURCE]; });
-      }
-      if (invalid === "too-many-searches") value.output = [...value.output, ...value.output, ...value.output];
+      if (invalid === "invented-source") payload.stories.forEach(story => { story.sourceUrls = ["https://invented.example/news"]; });
+      if (invalid === "unexpected-search") value.output = [{ type: "web_search_call", status: "completed" }];
       if (invalid === "incomplete") value.status = "incomplete";
       if (invalid === "refusal") value.output = [{ type: 'message', content: [{ type: 'refusal', refusal: 'Declined' }] }];
+      if (invalid === "failed") { value.status = "failed"; value.error = { code: "server_error", message: "sensitive detail" }; }
       return value;
     }));
     const updates: StoryCatalogResponse[] = [];
     const result = await h.service.getStories(undefined, catalog => { updates.push(catalog); });
+    const diagnostic = JSON.parse(log.mock.calls.at(-1)!.arguments[1]);
+    assert.equal(diagnostic.stage, "ranking");
+    assert.equal(diagnostic.issue, issue, invalid);
+    assert.doesNotMatch(JSON.stringify(diagnostic), /Declined|sensitive detail|invented\.example/);
     assert.equal(result.curated, false, invalid);
     assert.equal(result.complete, true, invalid);
     assert.match(result.warning!, /uncurated/);
@@ -137,44 +143,55 @@ test("invalid or incomplete catalog output falls back safely with no additional 
   }
 });
 
-test("isolates invalid and equivalent sources while preserving independently supported stories", async t => {
-  const invented = "https://invented.example/news";
-  const equivalent = `${SOURCE}?utm_source=duplicate`;
-  const h = harness(t, new Adapter(async () => ({
-    status: "completed",
-    output: [{ type: "web_search_call", status: "completed", action: { type: "search", sources: [{ url: SOURCE }] } }],
-    output_parsed: {
-      sources: [
-        { title: "Official report", url: SOURCE },
-        { title: "Same report", url: equivalent },
-        { title: "Invented report", url: invented },
-      ],
-      stories: [
-        { title: "Headline only", summary: "A report.", whyItMatters: "It could matter.", scope: "us", memberIds: ["item-001"], sourceUrls: [] },
-        { title: "Verified report", summary: "A report.", whyItMatters: "It could matter.", scope: "global", memberIds: ["item-002"], sourceUrls: [SOURCE, equivalent] },
-        { title: "Unsupported report", summary: "An unsupported claim.", whyItMatters: "It could matter.", scope: "us", memberIds: ["item-003"], sourceUrls: [invented] },
-      ],
-    },
-  })));
-  const catalog = await h.service.getStories();
-  assert.equal(catalog.curated, true);
-  assert.deepEqual(catalog.items.map(story => story.title), ["Headline only", "Verified report"]);
-  assert.deepEqual(catalog.items[1].contextSources, [{ title: "Official report", url: SOURCE }]);
-  assert.match(catalog.warning!, /Some story groups could not be included/);
-  assert.doesNotMatch(JSON.stringify(catalog), /invented\.example|unsupported claim/);
-  assert.equal(h.adapter.calls.length, 1);
+test("truncated provider JSON retains the exact incomplete reason and never publishes partial groups", async t => {
+  const log = t.mock.method(console, "error", () => {});
+  let calls = 0;
+  const client = new OpenAI({ apiKey: "synthetic", fetch: async () => {
+    calls++;
+    return Response.json({
+      status: "incomplete", incomplete_details: { reason: "max_output_tokens" },
+      usage: { output_tokens: 6000, output_tokens_details: { reasoning_tokens: 2400 } },
+      output: [{ type: "message", content: [{ type: "output_text", text: '{"stories":[{"title":"private snippet' }] }],
+    });
+  } });
+  const h = harness(t);
+  const service = createStoryCatalogService({ repository: h.repository, feeds: h.feeds, mode: () => "live", now: () => NOW,
+    adapter: createAtlasResponsesAdapter(async () => client) });
+  const catalog = await service.getStories();
+  assert.equal(catalog.curated, false);
+  assert.equal(calls, 1);
+  const logs = JSON.stringify(log.mock.calls.map(call => call.arguments));
+  assert.match(logs, /max_output_tokens/);
+  assert.match(logs, /2400/);
+  assert.doesNotMatch(logs, /private snippet/);
+  assert.doesNotMatch(JSON.stringify(catalog), /max_output_tokens|private snippet/);
+});
+
+test("ranking failures log safe diagnostic codes without exposing provider messages", async t => {
+  const log = t.mock.method(console, "error", () => {});
+  const cases = [
+    { reason: "rate_limit_exceeded", error: Object.assign(new Error("sensitive detail"), { status: 429, code: "rate_limit_exceeded" }) },
+    { reason: "timeout", error: Object.assign(new Error("sensitive detail"), { name: "TimeoutError" }) },
+    { reason: "invalid_json", error: new SyntaxError("sensitive detail") },
+  ];
+  for (const { reason, error } of cases) {
+    const h = harness(t, new Adapter(async () => { throw error; }));
+    await h.service.getStories();
+    const line = JSON.stringify(log.mock.calls.at(-1)?.arguments);
+    assert.match(line, new RegExp(reason));
+    assert.doesNotMatch(line, /sensitive detail/);
+  }
 });
 
 test("retains valid ranked stories when individual groups contain malformed or overlapping data", async t => {
   const h = harness(t, new Adapter(async () => ({
     status: "completed", output: [], output_parsed: {
-      sources: [],
       stories: [
         { title: "Bad context", summary: "A report.", whyItMatters: "It could matter.", scope: "us", memberIds: ["item-001"], sourceUrls: ["https://invented.example/news"] },
-        { title: "First valid", summary: "A report.", whyItMatters: "It could matter.", scope: "us", memberIds: ["item-001", "item-001"], sourceUrls: [] },
-        { title: "Overlapping", summary: "A report.", whyItMatters: "It could matter.", scope: "us", memberIds: ["item-001", "item-002"], sourceUrls: [] },
-        { title: "Unknown member", summary: "A report.", whyItMatters: "It could matter.", scope: "us", memberIds: ["item-002", "item-999"], sourceUrls: [] },
-        { title: "Second valid", summary: "A report.", whyItMatters: "It could matter.", scope: "global", memberIds: ["item-002"], sourceUrls: [] },
+        { title: "First valid", summary: "A report.", whyItMatters: "It could matter.", scope: "us", memberIds: ["item-001", "item-001"] },
+        { title: "Overlapping", summary: "A report.", whyItMatters: "It could matter.", scope: "us", memberIds: ["item-001", "item-002"] },
+        { title: "Unknown member", summary: "A report.", whyItMatters: "It could matter.", scope: "us", memberIds: ["item-002", "item-999"] },
+        { title: "Second valid", summary: "A report.", whyItMatters: "It could matter.", scope: "global", memberIds: ["item-002"] },
       ],
     },
   })));
@@ -209,8 +226,7 @@ test("collects at most 90 deduplicated candidates across top, world and US feeds
 test("publishes 20 distinct stories once and rejects an oversized catalog without another call", async t => {
   for (const count of [20, 21]) {
     const h = harness(t, new Adapter(async () => ({ status: 'completed', output: [], output_parsed: {
-      stories: Array.from({ length: count }, (_, index) => ({ title: `Story ${index + 1}`, summary: 'A reported development.', whyItMatters: 'It could affect people.', scope: 'both', memberIds: [`item-${String(index + 1).padStart(3, '0')}`], sourceUrls: [] })),
-      sources: [],
+      stories: Array.from({ length: count }, (_, index) => ({ title: `Story ${index + 1}`, summary: 'A reported development.', whyItMatters: 'It could affect people.', scope: 'both', memberIds: [`item-${String(index + 1).padStart(3, '0')}`] })),
     } })));
     h.feeds[0].getHeadlines = async () => feed(Array.from({ length: 21 }, (_, index) => ({ ...FIXTURE_HEADLINES[0], id: `headline-${index}`, title: `Headline ${index}`, googleNewsUrl: `https://news.google.com/rss/articles/${index}` })));
     const updates: StoryCatalogResponse[] = [];
@@ -393,9 +409,8 @@ test("one curation groups overlapping headlines without reusing a member across 
 test("one available event still needs only one complete curation request", async t => {
   const h = harness(t, new Adapter(async () => {
     const value = response();
-    const payload = value.output_parsed as { stories: unknown[]; sources: unknown[] };
+    const payload = value.output_parsed as { stories: unknown[] };
     payload.stories = payload.stories.slice(0, 1);
-    payload.sources = [];
     value.output = [];
     return value;
   }));
@@ -490,7 +505,7 @@ test("refresh failure serves an explicitly stale curated catalog without losing 
   assert.equal(h.adapter.calls.length, 2);
 });
 
-test("failed curation serves newer RSS headlines instead of yesterday's curated stories", async t => {
+test("repeated curation failures preserve the last curated briefing and its age", async t => {
   const h = harness(t);
   const previous = await h.service.getStories();
   const nextDay = NOW + 20 * 60 * 60 * 1000;
@@ -499,15 +514,79 @@ test("failed curation serves newer RSS headlines instead of yesterday's curated 
   h.feeds[0].getHeadlines = async () => ({ ...feed([headline]), fetchedAt: new Date(nextDay).toISOString() });
   h.adapter.operation = async () => { throw new Error('Curation unavailable'); };
   const current = await h.service.getStories();
-  assert.equal(current.curated, false);
-  assert.equal(current.stale, false);
-  assert.equal(current.fetchedAt, new Date(nextDay).toISOString());
-  assert.deepEqual(current.items.flatMap(item => item.headlines), [headline]);
+  assert.equal(current.curated, true);
+  assert.equal(current.stale, true);
+  assert.equal(current.reusedBriefing, true);
+  assert.equal(current.fetchedAt, previous.fetchedAt);
+  assert.equal(current.briefingUpdatedAt, previous.briefingUpdatedAt);
+  assert.equal(current.nextRefreshAt, new Date(nextDay + STORY_REFRESH_COOLDOWN_MS).toISOString());
+  assert.deepEqual(current.items, previous.items);
   assert.equal(h.adapter.calls.length, 2);
   assert.deepEqual(await h.createService().getStories(), current);
   assert.equal(h.adapter.calls.length, 2);
-  assert.deepEqual(await h.createService().getStoryById(current.items[0].id), current.items[0]);
+  h.setNow(nextDay + STORY_REFRESH_COOLDOWN_MS - 1);
+  assert.deepEqual(await h.createService().getStories(), current);
+  assert.equal(h.adapter.calls.length, 2);
+  h.setNow(nextDay + STORY_REFRESH_COOLDOWN_MS);
+  const retry = await h.createService().getStories();
+  assert.equal(retry.curated, true);
+  assert.equal(retry.reusedBriefing, true);
+  assert.equal(retry.fetchedAt, previous.fetchedAt);
+  assert.equal(retry.briefingUpdatedAt, previous.briefingUpdatedAt);
+  assert.equal(retry.nextRefreshAt, new Date(nextDay + 2 * STORY_REFRESH_COOLDOWN_MS).toISOString());
+  assert.deepEqual(retry.items, previous.items);
+  assert.equal(h.adapter.calls.length, 3);
   assert.deepEqual(await h.createService().getStoryById(previous.items[0].id), previous.items[0]);
+});
+
+test("a briefing older than 24 hours yields to currently available uncurated headlines", async t => {
+  const h = harness(t);
+  const previous = await h.service.getStories();
+  const expired = NOW + 24 * 60 * 60 * 1000;
+  const headline = { ...FIXTURE_HEADLINES[0], id: 'current-headline', title: 'A current development', publishedAt: new Date(expired).toISOString() };
+  h.setNow(expired);
+  h.feeds[0].getHeadlines = async () => ({ ...feed([headline]), fetchedAt: new Date(expired).toISOString() });
+  h.adapter.operation = async () => { throw new Error('Curation unavailable'); };
+  const result = await h.createService().getStories();
+  assert.equal(result.curated, false);
+  assert.equal(result.reusedBriefing, false);
+  assert.equal(result.fetchedAt, new Date(expired).toISOString());
+  assert.equal(result.briefingUpdatedAt, new Date(expired).toISOString());
+  assert.equal(result.nextRefreshAt, new Date(expired + STORY_REFRESH_COOLDOWN_MS).toISOString());
+  assert.deepEqual(result.items.flatMap(item => item.headlines), [headline]);
+  assert.deepEqual(await h.createService().getStoryById(previous.items[0].id), previous.items[0]);
+  assert.deepEqual(await h.createService().getStories(), result);
+  assert.equal(h.adapter.calls.length, 2);
+});
+
+test("recovers the last same-version curated briefing behind a legacy uncurated fallback", async t => {
+  const h = harness(t);
+  const original = await h.service.getStories();
+  const legacyTime = NOW + STORY_CACHE_TTL_MS;
+  const owner = randomUUID();
+  assert.equal(await h.repository.claim(owner, legacyTime), true);
+  const legacy: StoryCatalogResponse = {
+    ...original, curated: false, stale: false, reusedBriefing: false,
+    fetchedAt: new Date(legacyTime).toISOString(), briefingUpdatedAt: new Date(legacyTime).toISOString(),
+    nextRefreshAt: new Date(legacyTime + STORY_REFRESH_COOLDOWN_MS).toISOString(),
+    warning: 'Showing uncurated Google News headlines. AI grouping and ranking are temporarily unavailable.',
+    items: original.items.slice(0, 1),
+  };
+  await h.repository.finish(owner, legacyTime, 'voice-stories-v3-complete:gpt-6-luna', legacy);
+  const retryAt = legacyTime + STORY_REFRESH_COOLDOWN_MS;
+  h.setNow(retryAt);
+  h.feeds[0].getHeadlines = async () => ({ ...feed(), fetchedAt: new Date(retryAt).toISOString() });
+  h.adapter.operation = async () => { throw new Error('Curation unavailable'); };
+  const recovered = await h.createService().getStories();
+  assert.equal(recovered.curated, true);
+  assert.equal(recovered.reusedBriefing, true);
+  assert.equal(recovered.fetchedAt, original.fetchedAt);
+  assert.equal(recovered.briefingUpdatedAt, original.briefingUpdatedAt);
+  assert.equal(recovered.nextRefreshAt, new Date(retryAt + STORY_REFRESH_COOLDOWN_MS).toISOString());
+  assert.deepEqual(recovered.items, original.items);
+  assert.equal(h.adapter.calls.length, 2);
+  assert.deepEqual(await h.createService().getStories(), recovered);
+  assert.equal(h.adapter.calls.length, 2);
 });
 
 test("a curation cooldown still permits fresh RSS headlines without another model request", async t => {
@@ -569,23 +648,15 @@ test("catalog history is bounded and rejects attempts to finish another owner's 
   assert.equal((await h.repository.latest("test"))?.catalog.items.length, 2);
 });
 
-test('headline-grounded summaries and significance do not require additional web results', async t => {
-  for (const output of [[], [{ type: 'web_search_call', status: 'failed' }]]) {
-    const h = harness(t, new Adapter(async () => {
-      const value = response();
-      const payload = value.output_parsed as { stories: Array<{ sourceUrls: string[] }>; sources: unknown[] };
-      value.output = output;
-      payload.sources = [];
-      payload.stories.forEach(story => { story.sourceUrls = []; });
-      return value;
-    }));
-    const catalog = await h.service.getStories();
-    assert.equal(catalog.curated, true);
-    assert.equal(catalog.warning, null);
-    assert.match(catalog.items[0].whyItMatters, /could change/);
-    assert.equal(catalog.items[0].contextSources.length, 0);
-    assert.equal(h.adapter.calls.length, 1);
-  }
+test("a ranked story only draws its source links from the trusted feed", async t => {
+  const h = harness(t);
+  const catalog = await h.service.getStories();
+  assert.equal(catalog.curated, true);
+  assert.equal(catalog.warning, null);
+  assert.match(catalog.items[0].whyItMatters, /could change/);
+  assert.equal(catalog.items[0].contextSources.length, 0);
+  assert.equal(catalog.items[0].headlines[0].googleNewsUrl, FIXTURE_HEADLINES[0].googleNewsUrl);
+  assert.equal(h.adapter.calls.length, 1);
 });
 
 test('curation preserves the RSS retrieval time instead of pretending old feeds were updated', async t => {

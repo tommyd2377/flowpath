@@ -2060,16 +2060,18 @@ test('briefing time reflects the completed edition and remains unchanged when th
   expect(calls).toBe(2);
 });
 
-test('fallback notices fade beneath the waveform and are not presented as story analysis', async ({ page }) => {
+test('usable fallback stories do not show technical warnings or unranked story analysis', async ({ page }) => {
   await page.clock.install();
   const warning = 'Showing uncurated Google News headlines. AI grouping and ranking are temporarily unavailable.';
   await page.route('**/api/stories', route => route.fulfill({ json: { ...catalog, curated: false, warning,
     items: stories.map(story => ({ ...story, summary: story.title, whyItMatters: 'This headline has not been grouped or assessed for significance.' })) } }));
   await page.goto('/');
-  await expect(page.locator('#voice-status')).toHaveText(warning);
+  await expect(page.locator('#voice-status')).not.toHaveText(warning);
   await page.clock.runFor(5600);
   await expect(page.locator('.conversation-copy')).toHaveAttribute('aria-hidden', 'true');
-  await expect(page.locator('.stories-notice')).toHaveText(warning);
+  await expect(page.locator('.stories-notice')).toHaveCount(0);
+  await expect(page.locator('.headline-card:not(.headline-skeleton)')).toHaveCount(3);
+  await expect(page.locator('.stories-update')).toContainText('Briefing updated');
   await expect(page.getByText('This headline has not been grouped or assessed for significance.')).toHaveCount(0);
 });
 
@@ -2095,10 +2097,13 @@ test('a voice catalog completes a stalled page load and active refresh waits for
   await expect.poll(() => refreshes).toBe(1);
   await emitServer(page, { type: 'display', display: { ...display, spotlightStoryId: stories[1].id }, revision: 0 });
   await expect(page.getByRole('button', { name: 'Refresh stories' })).toBeDisabled();
-  await emitServer(page, { type: 'display', display: { ...display, storyCatalogId: '00000000-0000-4000-8000-000000000002', storyCatalog: { ...metadata, fetchedAt: '2026-09-21T14:00:00Z' } }, revision: 0 });
+  const warning = 'Showing uncurated Google News headlines. AI grouping and ranking are temporarily unavailable.';
+  await emitServer(page, { type: 'display', display: { ...display, storyCatalogId: '00000000-0000-4000-8000-000000000002', storyCatalog: { ...metadata, curated: false, warning, fetchedAt: '2026-09-21T14:00:00Z' } }, revision: 0 });
   await emitServer(page, { type: 'research', busy: false, message: '', revision: 0 });
   await expect(page.getByRole('button', { name: 'Refresh stories' })).toBeEnabled();
   await expect(page.locator('.stories-update time')).toHaveAttribute('datetime', '2026-09-21T14:00:00Z');
+  await expect(page.locator('.stories-notice')).toHaveCount(0);
+  await expect(page.locator('#voice-status')).not.toHaveText(warning);
   await mkdir('/private/tmp/flowpath-news-qa', { recursive: true });
   await page.waitForTimeout(650);
   await page.screenshot({ path: '/private/tmp/flowpath-news-qa/refreshed-news-desktop.png' });

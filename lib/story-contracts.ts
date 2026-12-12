@@ -35,7 +35,8 @@ export function briefingStatus(catalog: StoryCatalogResponse) {
   return {
     label: saved ? 'Saved stories from' : 'Briefing updated',
     updatedAt: catalog.briefingUpdatedAt ?? catalog.fetchedAt,
-    notice: catalog.reusedBriefing && catalog.curated ? null : catalog.warning,
+    // Keep test data clearly labeled, but don't surface feed diagnostics over usable stories.
+    notice: !catalog.items.length || catalog.warning?.startsWith('Fixture') ? catalog.warning : null,
   };
 }
 

@@ -36,6 +36,8 @@ export type AtlasRequestOptions = {
   timeout: number;
   maxRetries: 0;
   signal?: AbortSignal | null;
+  // Read provider status before parsing JSON. The caller validates completed records individually.
+  readStatusFirst?: boolean;
 };
 
 export type AtlasParsedResponse<T> = {
@@ -43,6 +45,7 @@ export type AtlasParsedResponse<T> = {
   output_parsed: T | null;
   output: Array<unknown>;
   incomplete_details?: { reason?: string | null } | null;
+  usage?: { output_tokens: number; output_tokens_details?: { reasoning_tokens: number } };
   error?: unknown;
   _request_id?: string | null;
 };
@@ -129,7 +132,14 @@ export function createAtlasResponsesAdapter(getClient: () => Promise<OpenAI>): A
       } as ResponseCreateParamsNonStreaming & {
         max_tool_calls?: number;
       };
-      const response = await client.responses.parse(apiRequest, options);
+      const { readStatusFirst, ...transport } = options;
+      if (readStatusFirst) {
+        // responses.parse can throw on truncated JSON before returning incomplete_details.
+        const response = await client.responses.create(apiRequest, transport);
+        const complete = response.status === "completed" && !response.error && !response.incomplete_details;
+        return { ...response, output_parsed: complete && response.output_text ? JSON.parse(response.output_text) as T : null };
+      }
+      const response = await client.responses.parse(apiRequest, transport);
       return response as unknown as AtlasParsedResponse<T>;
     },
     async stream<T>(
