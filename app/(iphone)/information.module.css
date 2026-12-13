@@ -1,0 +1,52 @@
+.page {
+  width: min(100% - 40px, 920px);
+  margin: 0 auto;
+  line-height: 1.65;
+  color: #becae0;
+  overflow-wrap: anywhere;
+}
+.page header, .page nav, .brand, .page footer {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px 22px;
+}
+.page header {
+  padding: 20px 0;
+  justify-content: space-between;
+  border-bottom: 1px solid #29344a;
+}
+.page a { color: #a8c2ff; text-underline-offset: 4px; }
+.page header a, .page footer a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  font-size: 15px;
+  text-decoration: none;
+}
+.page a[aria-current], .page a:hover { color: white; text-decoration: underline; }
+.page a:focus-visible, .page summary:focus-visible { outline: 2px solid #94b5ff; outline-offset: 4px; }
+.page a.brand { gap: 10px; font: 600 19px/1.3 Manrope, sans-serif; color: var(--foreground); }
+.brand strong { color: #9cb9ff; font-weight: inherit; }
+.brand img { border-radius: 22%; }
+.page main { max-width: 680px; margin: clamp(34px, 7vw, 72px) auto; font-size: 17px; }
+.eyebrow { text-transform: uppercase; letter-spacing: .13em; font-size: 12px; color: #9cb9ff; }
+.page h1 { margin: 8px 0 18px; font: 400 clamp(40px, 7vw, 60px)/1.12 Georgia, serif; letter-spacing: -.035em; color: #edf2ff; }
+.page h2 { margin: 34px 0 8px; font: 600 21px/1.35 Manrope, sans-serif; color: #e4ecff; }
+.page p { margin: 8px 0 16px; }
+.page time { font-size: 14px; color: #9facbf; }
+.page aside { margin: 30px 0; padding: 20px 24px; background: #161f30; border-left: 3px solid #487bff; border-radius: 0 12px 12px 0; }
+.page aside h2 { margin-top: 0; }
+.page aside p { font-size: 16px; }
+.page svg { vertical-align: middle; }
+.page details { border-bottom: 1px solid #29344a; }
+.page summary { padding: 16px 0; color: #e4ecff; cursor: pointer; }
+.page summary::marker { color: #9cb9ff; }
+.page footer { border-top: 1px solid #29344a; padding: 18px 0 38px; justify-content: center; }
+@media (max-width: 480px) {
+  .page nav { gap: 16px; }
+  .page header { gap: 0 8px; padding: 12px 0; }
+  .page a.brand { font-size: 16px; gap: 6px; }
+  .brand img { width: 32px; height: 32px; }
+  .page main { font-size: 16px; }
+}
