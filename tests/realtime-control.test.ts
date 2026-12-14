@@ -448,7 +448,7 @@ test('validated research displays before the map without unlocking unsaved paths
   request.finish(); await flushLive();
 });
 
-test('research continuation coalesces snapshots and final map completion adds no duplicate narration', async t => {
+test('research updates and map completion do not restart the introduction', async t => {
   const request = progressiveStory();
   const h = await setup([], { selectStory: request.selectStory }); t.after(() => h.control.close());
   h.control.selectStory(catalog.items[0].id); await flushLive();
@@ -459,31 +459,31 @@ test('research continuation coalesces snapshots and final map completion adds no
   request.update(newer);
   assert.equal(speech(h).length, count);
   h.control.observeAudio?.({ inputActive: false, outputActive: false });
-  assert.equal(speech(h).length, count + 1);
-  assert.match(thinking(h), /latest attributed finding/);
-  assert.match(thinking(h), /example.com/);
-  assert.match(thinking(h), /uncertain/);
-  assert.match(JSON.stringify(speech(h).at(-1)), /completeContextReady/);
+  assert.equal(speech(h).length, count);
+  assert.match(thinking(h), /Do not restart or recap/);
+  assert.match(thinking(h), /correct any materially inaccurate earlier statement/);
+  assert.deepEqual(latestDisplay(h).storyResearch?.snapshot, newer);
   request.update(); request.finish(); await flushLive();
-  assert.equal(speech(h).length, count + 1);
+  assert.equal(speech(h).length, count);
   assert.ok(latestDisplay(h).exploration);
   assert.equal(latestDisplay(h).storyResearch, undefined);
   request.update();
   assert.equal(latestDisplay(h).storyResearch, undefined, 'late progress cannot replace the completed map');
 });
 
-test('research arriving after the introduction is already quiet flushes without needing another audio event', async t => {
+test('research arriving after the introduction stays quiet while preserving context', async t => {
   const request = progressiveStory();
   const h = await setup([], { selectStory: request.selectStory }); t.after(() => h.control.close());
   h.control.selectStory(catalog.items[0].id); await flushLive();
   const count = speech(h).length;
   request.update();
-  assert.equal(speech(h).length, count + 1);
-  assert.equal(h.requests.length, 0, 'Live receives the validated facts without another text narration call');
+  assert.equal(speech(h).length, count);
+  assert.equal(h.requests.length, 0, 'Research does not trigger another narration call');
+  assert.deepEqual(latestDisplay(h).storyResearch?.snapshot, storySnapshot());
   request.finish(); await flushLive();
 });
 
-test('long research stays complete in Live context and follow-up reasoning while its spoken cue stays short', async t => {
+test('long research stays complete for follow-up reasoning without a second spoken introduction', async t => {
   const request = progressiveStory();
   const h = await setup([], { selectStory: request.selectStory }); t.after(() => h.control.close());
   h.control.selectStory(catalog.items[0].id); await flushLive();
@@ -496,19 +496,8 @@ test('long research stays complete in Live context and follow-up reasoning while
     { text: otherFact, sourceIds: ['source_1'] },
   ], uncertainties: [uncertainty] };
   request.update(snapshot);
-  const reference = JSON.parse(thinking(h));
-  assert.equal(reference.facts[0].text, fact, 'Live receives the final qualifier rather than a clipped fact');
-  assert.equal(reference.uncertainty, uncertainty);
-  assert.deepEqual(reference.sources, snapshot.sources);
-  assert.equal(reference.facts.length, 2, 'automatic speech considers a small selection of complete findings');
-  for (const event of h.socket.sent.filter(event => event.type === 'session.thinking.append')) {
-    assert.equal(Buffer.from(String(event.content)).toString('utf8'), event.content, 'chunks preserve Unicode code points');
-    assert.ok(Buffer.byteLength(String(event.content)) <= 480);
-  }
-  const cue = String(speech(h).at(-1)?.content);
-  assert.ok(cue.length < 200);
-  assert.match(cue, /researchContinuation/);
-  assert.doesNotMatch(cue, /regional effects|preliminary/);
+  assert.equal(speech(h).length, 1, 'The reporting update does not issue another spoken response');
+  assert.match(thinking(h), /correct any materially inaccurate earlier statement/);
   assert.deepEqual(latestDisplay(h).storyResearch?.snapshot, snapshot);
   h.socket.user('What is the qualification at the end, and what else is known?'); await flushLive();
   const context = JSON.parse((h.requests[0].input as Array<{ content: string }>)[0].content);
@@ -517,7 +506,7 @@ test('long research stays complete in Live context and follow-up reasoning while
   request.finish(); await flushLive();
 });
 
-test('a spoken selection waits for its active backend response before adding a research continuation', async t => {
+test('a spoken selection does not repeat its introduction when research arrives', async t => {
   const request = progressiveStory();
   let finishResponse!: (response: Response) => void;
   const response = new Promise<Response>(resolve => { finishResponse = resolve; });
@@ -531,7 +520,7 @@ test('a spoken selection waits for its active backend response before adding a r
   request.update();
   assert.equal(speech(h).length, 0, 'research cannot interrupt the active backend response');
   finishResponse(Response.json({ status: 'completed', output: [liveAnswer('An attributed story introduction.')] })); await flushLive();
-  assert.equal(speech(h).filter(event => JSON.stringify(event).includes('researchContinuation')).length, 1);
+  assert.equal(speech(h).filter(event => JSON.stringify(event).includes('researchContinuation')).length, 0);
   request.finish(); await flushLive();
 });
 
