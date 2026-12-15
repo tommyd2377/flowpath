@@ -1,0 +1,349 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { randomUUID } from 'node:crypto';
+import type WebSocket from 'ws';
+import { createRealtimeControl } from '../lib/realtime-control';
+import { FIXTURE_HEADLINES, type StoryCatalogResponse } from '../lib/story-contracts';
+import type { ExplorationBackend, VoiceStatus } from '../lib/voice-tools';
+import type { ScreenRequest, ScreenSnapshot } from '../lib/screen-contracts';
+import { FakeLiveSocket, flushLive, liveAnswer, liveTool } from './helpers/live-fixture';
+import { createFixtureStartResponse } from '../lib/atlas/server/fixtures';
+
+const catalog: StoryCatalogResponse = {
+  ok: true, curated: true, fetchedAt: '2026-09-11T00:00:00Z', stale: false, warning: null,
+  items: FIXTURE_HEADLINES.map(headline => ({ ...headline, summary: headline.title, whyItMatters: 'A possible development.', scope: 'both', headlines: [headline], contextSources: [] })),
+};
+
+async function setup(options: { singleCard?: boolean; diagnostics?: boolean; overrides?: Partial<ExplorationBackend>; output?: unknown[]; secondOutput?: unknown[] } = {}) {
+  const socket = new FakeLiveSocket();
+  const events: VoiceStatus[] = [];
+  const requests: Record<string, unknown>[] = [];
+  const control = createRealtimeControl({ callId: 'live_fixture', apiKey: 'synthetic', installationId: 'fixture',
+    singleCard: options.singleCard ?? true, diagnostics: options.diagnostics ?? true, onFatal() {},
+    socketFactory: () => socket as unknown as WebSocket,
+    fetch: async (_url, init) => {
+      requests.push(JSON.parse(String(init?.body)));
+      const output = [options.output, options.secondOutput][requests.length - 1] ?? [liveAnswer()];
+      return Response.json({ status: 'completed', output });
+    },
+    exploration: { listStories: async () => catalog, getStoryPreview: async id => catalog.items.find(item => item.id === id) ?? null,
+      selectStory: async (_installation, id) => ({ headline: FIXTURE_HEADLINES.find(item => item.id === id) }),
+      search: async () => ({ answer: 'Verified finding.' }), execute: async () => ({ status: 'ready' }), ...options.overrides },
+  });
+  control.subscribe(event => events.push(event));
+  socket.open(); await control.ready;
+  return { control, socket, events, requests };
+}
+type Harness = Awaited<ReturnType<typeof setup>>;
+function lastRequest(h: Harness): ScreenRequest {
+  const event = h.events.findLast(item => item.type === 'screen_request');
+  assert.ok(event?.type === 'screen_request', 'screen request must be emitted');
+  return event;
+}
+function latestView(h: Harness) {
+  const event = h.events.findLast(item => item.type === 'display');
+  assert.ok(event?.type === 'display');
+  return event.display;
+}
+function snapshot(request: ScreenRequest, view: ScreenSnapshot['view'], overrides: Partial<ScreenSnapshot> = {}): ScreenSnapshot {
+  return { contextKey: request.contextKey, view, width: 390, height: 844, scrollY: 200, atTop: false, atBottom: false,
+    hidden: false, visibleStoryIds: view === 'stories' ? [catalog.items[0].id] : [],
+    fullyVisibleStoryIds: view === 'stories' ? [catalog.items[0].id] : [],
+    visibleSections: view === 'stories' ? ['stories'] : ['StoryOverview'],
+    availableSections: view === 'stories' ? ['stories'] : ['StoryOverview', 'EvidencePanel'], ...overrides };
+}
+function confirm(h: Harness, request: ScreenRequest, view: ScreenSnapshot['view'], overrides: Partial<ScreenSnapshot> = {}) {
+  return h.control.reportScreen?.({ requestId: request.requestId, outcome: 'ok', screen: snapshot(request, view, overrides) });
+}
+const turns = async () => { await flushLive(); await flushLive(); };
+
+test('iPhone voice returns immediately without requesting news and confirms the actual briefing', async t => {
+  let catalogCalls = 0;
+  const h = await setup({ overrides: { listStories: async () => { catalogCalls++; throw new Error('Should use the phone’s existing catalog'); } } });
+  t.after(() => h.control.close());
+  h.control.selectStory(catalog.items[0].id); await turns();
+  h.socket.sent.length = 0; h.events.length = 0;
+  h.socket.user('Go back, take me back to all the articles.', 'return-1'); await turns();
+  assert.equal(catalogCalls, 0);
+  assert.equal(h.requests.length, 0, 'direct navigation should not require a model call');
+  assert.equal(latestView(h).view, 'stories');
+  const request = lastRequest(h);
+  assert.equal(request.catalog, undefined);
+  assert.equal(confirm(h, request, 'stories'), true);
+  await turns();
+  assert.equal(h.socket.sent.filter(event => event.type === 'session.commentary.append').length, 0);
+});
+
+test('repeated conversational scroll commands each request a full move and wait for screen receipts', async t => {
+  const h = await setup(); t.after(() => h.control.close());
+  h.control.selectStory(catalog.items[0].id); await turns();
+  for (const [index, [phrase, direction, section]] of [
+    ['scroll down', 'down', undefined], ['no, scroll down further', 'down', undefined], ['scroll up', 'up', undefined],
+    ['go to the bottom', 'bottom', undefined], ['show me the sources', 'section', 'EvidencePanel'],
+  ].entries()) {
+    const before = h.events.filter(event => event.type === 'screen_request').length;
+    h.socket.user(phrase!, `turn-${index}`); await turns();
+    const request = lastRequest(h);
+    assert.equal(h.events.filter(event => event.type === 'screen_request').length, before + 1, phrase);
+    assert.equal(request.scroll?.direction, direction, phrase);
+    assert.equal(request.scroll?.section, section, phrase);
+    assert.equal(confirm(h, request, 'exploration'), true);
+    await turns();
+  }
+  assert.equal(h.requests.length, 0);
+});
+
+test('a command split into speech fragments is interpreted as one request', async t => {
+  const h = await setup(); t.after(() => h.control.close());
+  h.control.selectStory(catalog.items[0].id); await turns();
+  h.socket.frame({ type: 'session.input_transcript.delta', delta: 'Scroll ', start_ms: 0, end_ms: 80 });
+  h.socket.frame({ type: 'session.input_transcript.delta', delta: 'down', start_ms: 80, end_ms: 150 });
+  h.socket.frame({ type: 'session.delegation.created', offset_ms: 150, delegation: { id: 'split-scroll', target: 'client' } });
+  await turns();
+  const request = lastRequest(h);
+  assert.equal(request.scroll?.direction, 'down');
+  assert.equal(h.requests.length, 0);
+  assert.equal(confirm(h, request, 'exploration'), true);
+});
+
+test('a newer spoken action cancels the older pending screen receipt', async t => {
+  const h = await setup(); t.after(() => h.control.close());
+  h.control.selectStory(catalog.items[0].id); await turns();
+  h.socket.user('scroll down', 'first'); await turns();
+  const first = lastRequest(h);
+  h.socket.user('scroll up', 'second'); await turns();
+  const second = lastRequest(h);
+  assert.notEqual(second.requestId, first.requestId);
+  assert.equal(confirm(h, first, 'exploration'), false);
+  assert.equal(confirm(h, second, 'exploration'), true);
+});
+
+test('switching stories invalidates an outstanding scroll receipt', async t => {
+  const h = await setup(); t.after(() => h.control.close());
+  h.control.selectStory(catalog.items[0].id); await turns();
+  h.socket.user('scroll down', 'scroll-old-story'); await turns();
+  const pending = lastRequest(h);
+  h.control.selectStory(catalog.items[1].id); await turns();
+  assert.equal(confirm(h, pending, 'exploration'), false);
+  assert.equal(latestView(h).headline?.id, catalog.items[1].id);
+});
+
+test('an unsuccessful screen receipt cannot be reported as a completed scroll', async t => {
+  const h = await setup(); t.after(() => h.control.close());
+  h.control.selectStory(catalog.items[0].id); await turns();
+  h.socket.sent.length = 0;
+  h.socket.user('scroll down', 'hidden-scroll'); await turns();
+  const request = lastRequest(h);
+  assert.equal(h.control.reportScreen?.({ requestId: request.requestId, outcome: 'hidden', screen: snapshot(request, 'exploration', { hidden: true }) }), true);
+  await turns();
+  const content = h.socket.sent.filter(event => event.type === 'session.commentary.append').map(event => String(event.content)).join(' ');
+  assert.doesNotMatch(content, /(?:scrolled|moved|showing|done)/i);
+});
+
+test('questions and negations do not silently trigger a navigation action', async t => {
+  const h = await setup(); t.after(() => h.control.close());
+  h.control.selectStory(catalog.items[0].id); await turns();
+  for (const [index, phrase] of ['Did you take me back to all the articles?', 'Do not scroll down', 'Should I go back to the articles?'].entries()) {
+    const before = h.events.filter(event => event.type === 'screen_request' && event.scroll).length;
+    const priorRequests = h.events.filter(event => event.type === 'screen_request').length;
+    h.socket.user(phrase, `question-${index}`); await turns();
+    const fresh = h.events.filter(event => event.type === 'screen_request').slice(priorRequests);
+    if (fresh.length) {
+      const preflight = lastRequest(h);
+      assert.equal(preflight.scroll, undefined);
+      assert.equal(confirm(h, preflight, 'exploration'), true); await turns();
+    }
+    assert.equal(h.events.filter(event => event.type === 'screen_request' && event.scroll).length, before, phrase);
+    assert.equal(latestView(h).view, 'exploration', phrase);
+  }
+  assert.equal(h.requests.length, 3);
+});
+
+test('unrecognized navigation wording uses the tool and waits for the screen', async t => {
+  const h = await setup({ output: [liveTool('show_stories', {})] }); t.after(() => h.control.close());
+  h.control.selectStory(catalog.items[0].id); await turns();
+  h.socket.user('Could you bring back the headlines list for me?', 'tool-nav'); await turns();
+  const preflight = lastRequest(h);
+  assert.equal(confirm(h, preflight, 'exploration'), true); await turns();
+  assert.equal(h.requests.length, 1);
+  assert.equal(latestView(h).view, 'stories');
+  const request = lastRequest(h);
+  assert.equal(confirm(h, request, 'stories'), true);
+  await turns();
+});
+
+test('return to briefing is unsuccessful when the phone reports no visible articles or remains on the story', async t => {
+  for (const remainingOnStory of [false, true]) {
+    const h = await setup(); t.after(() => h.control.close());
+    h.control.selectStory(catalog.items[0].id); await turns();
+    h.socket.sent.length = 0;
+    h.socket.user('Go back to all the articles', `bad-receipt-${remainingOnStory}`); await turns();
+    const request = lastRequest(h);
+    const screen = remainingOnStory ? snapshot(request, 'exploration') : snapshot(request, 'stories', { visibleStoryIds: [], fullyVisibleStoryIds: [] });
+    assert.equal(h.control.reportScreen?.({ requestId: request.requestId, outcome: 'ok', screen }), true);
+    await turns();
+    assert.match(h.socket.sent.filter(event => event.type === 'session.commentary.append').map(event => String(event.content)).join(' '), /couldn.t confirm/i);
+  }
+});
+
+test('diagnostic events are emitted only for opted-in iPhone sessions', async t => {
+  for (const diagnostics of [false, true]) {
+    const h = await setup({ diagnostics });
+    t.after(() => h.control.close());
+    h.control.selectStory(catalog.items[0].id); await turns();
+    h.socket.user('scroll down', `diag-${diagnostics}`); await turns();
+    assert.equal(h.events.some(event => event.type === 'diagnostic'), diagnostics);
+    const request = lastRequest(h); confirm(h, request, 'exploration');
+  }
+});
+
+test('ordinary web sessions retain existing model-mediated navigation', async t => {
+  const h = await setup({ singleCard: false, diagnostics: false, output: [liveAnswer('Okay.')] });
+  t.after(() => h.control.close());
+  h.control.selectStory(catalog.items[0].id); await turns();
+  h.socket.user('scroll down', 'legacy'); await turns();
+  assert.equal(h.requests.length, 1);
+  assert.equal(h.events.some(event => event.type === 'screen_request'), false);
+});
+
+test('a stale screen is refreshed before an answer uses it', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: 1_000_000 });
+  const h = await setup(); t.after(() => h.control.close());
+  h.control.selectStory(catalog.items[0].id); await turns();
+  // The client observation reflects a stationary detail view at the start.
+  const shown = latestView(h);
+  const key = [shown.revision, shown.view, shown.headline?.id ?? '', shown.pendingPathId ?? shown.exploration?.currentNode?.id ?? ''].join(':');
+  const first: ScreenSnapshot = { contextKey: key, view: 'exploration', width: 390, height: 844, scrollY: 0,
+    atTop: true, atBottom: false, hidden: false, visibleStoryIds: [], fullyVisibleStoryIds: [],
+    visibleSections: ['StoryOverview'], availableSections: ['StoryOverview', 'EvidencePanel'] };
+  assert.equal(h.control.observeScreen?.(first, 1), true);
+  t.mock.timers.tick(8_001);
+  h.socket.user('What is visible on the screen?', 'stale'); await turns();
+  assert.equal(h.requests.length, 0, 'the backend should wait for the current screen');
+  const request = lastRequest(h);
+  assert.equal(request.scroll, undefined);
+  const updated = snapshot(request, 'exploration', { visibleSections: ['EvidencePanel'], primarySection: 'EvidencePanel' });
+  assert.equal(h.control.reportScreen?.({ requestId: request.requestId, outcome: 'ok', screen: updated }), true);
+  await turns();
+  assert.equal(h.requests.length, 1);
+  assert.match(JSON.stringify(h.requests[0].input), /EvidencePanel/);
+});
+
+test('late story research retains newer conversational analysis', async t => {
+  let finish!: (value: object) => void;
+  const pending = new Promise<object>(resolve => { finish = resolve; });
+  const insight = { title: 'Potential outcomes', summary: 'Possible next developments.', points: ['One possibility'], assumptions: [], signals: [] };
+  const h = await setup({ overrides: { selectStory: async () => pending }, output: [liveTool('show_analysis', insight)] });
+  t.after(() => h.control.close());
+  h.control.selectStory(catalog.items[0].id); await turns();
+  h.socket.user('What might happen next?', 'analysis'); await turns();
+  const preflight = h.events.findLast(event => event.type === 'screen_request');
+  if (preflight?.type === 'screen_request') { confirm(h, preflight, 'exploration'); await turns(); }
+  assert.equal(latestView(h).insight?.title, insight.title);
+  const graphId = randomUUID();
+  const start = createFixtureStartResponse({ graphId, installationId: randomUUID(), headline: FIXTURE_HEADLINES[0] });
+  assert.equal(start.kind, 'atlas');
+  if (start.kind !== 'atlas') return;
+  finish({ kind: 'exploration', headline: FIXTURE_HEADLINES[0], graphId,
+    snapshot: start.snapshot, currentNode: null, lineage: [], choices: start.nodes });
+  await turns();
+  assert.equal(latestView(h).insight?.title, insight.title);
+});
+
+test('the next command stands alone after small talk handled without delegation', async t => {
+  const h = await setup(); t.after(() => h.control.close());
+  h.socket.frame({ type: 'session.input_transcript.delta', delta: 'Hi there', start_ms: 0, end_ms: 100 });
+  h.socket.frame({ type: 'session.output_transcript.delta', delta: 'Hi!', start_ms: 130, end_ms: 250 });
+  h.socket.user('scroll down', 'new-turn');
+  await turns();
+  assert.equal(lastRequest(h).scroll?.direction, 'down');
+  assert.equal(h.requests.length, 0);
+});
+
+test('the single analysis card keeps sources from its own follow-up search', async t => {
+  const question = 'What might happen next?';
+  const source = { id: 's01', title: 'Test report', url: 'https://example.com/article', domain: 'example.com' };
+  const h = await setup({
+    output: [liveTool('search_web', { question })],
+    secondOutput: [liveTool('show_analysis', { title: 'Two outcomes', summary: 'A conditional answer.', points: [], assumptions: [], signals: [] })],
+    overrides: { search: async () => ({ kind: 'web_research', status: 'supported', question, researchedAt: new Date().toISOString(),
+      findings: [{ text: 'Test fact', sourceIds: [source.id] }], implications: [], uncertainties: [], sources: [source] }) },
+  });
+  t.after(() => h.control.close());
+  h.control.selectStory(catalog.items[0].id); await turns();
+  h.socket.user(question); await turns();
+  confirm(h, lastRequest(h), 'exploration'); await turns();
+  assert.equal(latestView(h).insight?.title, 'Two outcomes');
+  assert.deepEqual(latestView(h).research?.sources, [source]);
+});
+
+test('a local briefing can focus its second story by saved ID after returning from detail', async t => {
+  const second = catalog.items[1];
+  const h = await setup({ output: [liveTool('spotlight_story', { storyId: second.id })],
+    overrides: { listStories: async () => { throw new Error('Unexpected refresh'); } } });
+  t.after(() => h.control.close());
+  h.control.selectStory(catalog.items[0].id); await turns();
+  h.socket.user('Go back', 'back'); await turns();
+  const request = lastRequest(h);
+  confirm(h, request, 'stories', { visibleStoryIds: [second.id], fullyVisibleStoryIds: [second.id],
+    renderedStoryIds: catalog.items.map(item => item.id),
+    visibleContent: [{ section: 'stories', kind: 'text', storyId: second.id, text: second.title }] });
+  await turns();
+  h.socket.user('Tell me about the second one', 'second'); await turns();
+  const input = h.requests[0].input as {content: string}[];
+  assert.deepEqual(JSON.parse(input[0].content).currentScreen.visibleStories, [{ storyId: second.id, number: 2, title: second.title }]);
+  assert.equal(latestView(h).spotlightStoryId, second.id);
+});
+
+test('general research and analysis cannot reopen a previous article or invent a detail screen', async t => {
+  for (const afterBack of [false, true]) {
+    for (const tool of ['search_web', 'show_analysis']) {
+      const searches: (string | undefined)[] = [];
+      const h = await setup({ output: [liveTool(tool, tool === 'search_web' ? { question: 'What is new?' } :
+        { title: 'Outlook', summary: 'Two alternatives', points: [], assumptions: [], signals: [] })],
+        overrides: { search: async (_installation, _question, _signal, id) => {
+          searches.push(id);
+          return { kind: 'web_research', status: 'supported', question: 'What is new?', researchedAt: new Date().toISOString(),
+            findings: [], implications: [], uncertainties: [], sources: [] };
+        } } });
+      t.after(() => h.control.close());
+      if (afterBack) {
+        h.control.selectStory(catalog.items[0].id); await turns();
+        h.socket.user('go back', 'back'); await turns();
+        confirm(h, lastRequest(h), 'stories'); await turns();
+      }
+      h.events.length = 0;
+      h.socket.user('What is new?', 'ask'); await turns();
+      if (!afterBack) { confirm(h, lastRequest(h), 'stories'); await turns(); }
+      const input = JSON.parse((h.requests[0].input as { content: string }[])[0].content);
+      assert.equal(input.display.view, 'stories');
+      assert.equal(input.display.headline, undefined);
+      assert.equal(input.selectionContext, undefined);
+      assert.deepEqual(searches, tool === 'search_web' ? [undefined] : []);
+      assert.equal(h.events.some(e => e.type === 'display' && e.display.view === 'exploration'), false);
+      assert.equal(h.requests.length, 2);
+    }
+  }
+});
+
+test('a longer session keeps returning, scrolling and receiving the right screen after story changes', async t => {
+  const h = await setup(); t.after(() => h.control.close());
+  const ids = new Set<string>();
+  for (let i = 0; i < 10; i++) {
+    const item = catalog.items[i % 2];
+    h.control.selectStory(item.id); await turns();
+    for (const [n, command] of ['scroll down', 'scroll down further', 'go back to the articles', 'scroll up'].entries()) {
+      h.socket.user(command, 'command-' + ids.size); await turns();
+      const request = lastRequest(h);
+      assert.ok(!ids.has(request.requestId));
+      ids.add(request.requestId);
+      assert.equal(request.scroll?.direction, n === 2 ? undefined : n === 3 ? 'up' : 'down');
+      assert.equal(latestView(h).view, n < 2 ? 'exploration' : 'stories');
+      assert.equal(confirm(h, request, n < 2 ? 'exploration' : 'stories', { scrollY: n < 2 ? (n + 1) * 600 : 0 }), true);
+      await turns();
+    }
+  }
+  assert.equal(ids.size, 40);
+  assert.equal(h.requests.length, 0);
+  assert.equal(h.events.filter(e => e.type === 'diagnostic' && e.fields.event === 'screen receipt' && e.fields.result === 'ok').length, 40);
+});

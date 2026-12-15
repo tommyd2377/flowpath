@@ -13,6 +13,8 @@ const Frame = z.object({
   installationId: z.string().uuid(),
   voice: z.string().regex(/^[a-z]{1,20}$/).optional(),
   captions: z.boolean().optional(),
+  newsMode: z.literal('single_card').optional(),
+  diagnostics: z.boolean().optional(),
   body: z.string().max(32_768).optional(),
 }).strict();
 const Cancel = z.object({ cancel: z.string().uuid() }).strict();
@@ -101,6 +103,8 @@ export function serveHostedSession(socket: WebSocket, options: {
         'x-voice-session': frame.sessionId, 'x-voice-installation': frame.installationId,
         ...(operation === 'POST' && frame.voice ? { 'x-news-voice': frame.voice } : {}),
         ...(operation === 'POST' && frame.captions ? { 'x-news-captions': 'true' } : {}),
+        ...(operation === 'POST' && frame.newsMode === 'single_card' ? { 'x-news-mode': 'single_card' } : {}),
+        ...(operation === 'POST' && frame.newsMode === 'single_card' && frame.diagnostics ? { 'x-news-diagnostics': 'true' } : {}),
         'content-type': operation === 'POST' ? 'application/sdp' : 'application/json',
       };
       const response = await service[operation](new Request(`${origin}/api/session`, {

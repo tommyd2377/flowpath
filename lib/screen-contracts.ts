@@ -40,6 +40,7 @@ export const ScreenSnapshotSchema = z.object({
     focused: z.boolean().optional(),
     text: z.string().max(600),
     sourceIds: z.array(z.string().max(120)).max(8).optional(),
+    storyId: z.string().min(8).max(64).optional(),
     pathId: z.string().uuid().optional(),
   }).strict()).max(20).optional(),
 }).strict();

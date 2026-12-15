@@ -35,6 +35,15 @@ test('Live configuration uses one voice model and client delegation without Real
   assert.equal(Buffer.byteLength(liveText('你好'.repeat(1000))), 480);
 });
 
+test('native single-card sessions require delegated and confirmed navigation', () => {
+  const standard = liveSessionConfig();
+  const native = liveSessionConfig([], undefined, true);
+  assert.notEqual(native.instructions, standard.instructions);
+  assert.match(native.instructions, /delegate immediately/);
+  assert.match(native.instructions, /without a confirmed result/);
+  assert.match(native.instructions, /single conversation information card/);
+});
+
 test('fragments are preserved and only delegation executes work; duplicate IDs execute once', async () => {
   const jobs: unknown[] = [];
   const h = harness(async context => { jobs.push(context); return { text: 'Verified answer.' }; });

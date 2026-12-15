@@ -13,6 +13,7 @@ type Session = {
   callId?: string;
   ended: boolean;
   captions?: boolean;
+  diagnostics?: boolean;
   ending?: Promise<boolean>;
   timer?: ReturnType<typeof setTimeout>;
   control?: VoiceControl;
@@ -150,6 +151,8 @@ export function createSessionService(options: Options) {
       const voice = request.headers.get('x-news-voice') ?? DEFAULT_VOICE;
       if (!isNewsVoice(voice)) return json({ error: 'Choose an available voice.' }, 400);
       const installationId = request.headers.get('x-voice-installation');
+      const singleCard = request.headers.get('x-news-mode') === 'single_card';
+      const diagnostics = singleCard && request.headers.get('x-news-diagnostics') === 'true';
       if (controlFactory && !validId(installationId)) return json({ error: 'Missing or invalid local installation.' }, 400);
       let offer: string | null;
       try { offer = await readOffer(request); }
@@ -160,7 +163,7 @@ export function createSessionService(options: Options) {
       if (request.signal.aborted) return json({ error: 'The conversation was canceled.' }, 409);
       if (active) return json({ error: 'A conversation is already open.' }, 409);
       const session: Session = { id, ended: false, installationId: installationId ?? undefined,
-        captions: request.headers.get('x-news-captions') === 'true' };
+        captions: request.headers.get('x-news-captions') === 'true', diagnostics };
       active = session;
       const onAbort = () => { session.ended = true; };
       request.signal.addEventListener('abort', onAbort, { once: true });
@@ -168,7 +171,7 @@ export function createSessionService(options: Options) {
       try {
         const response = await requestOpenAI('https://api.openai.com/v1/live/sessions', {
           method: 'POST', headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
-          body: JSON.stringify({ session: liveSessionConfig([], voice), transport: { type: 'webrtc', sdp: offer } }),
+          body: JSON.stringify({ session: liveSessionConfig([], voice, singleCard), transport: { type: 'webrtc', sdp: offer } }),
           redirect: 'error', signal: AbortSignal.timeout(15_000),
         });
         if (!response.ok) {
@@ -203,6 +206,7 @@ export function createSessionService(options: Options) {
             installationId: session.installationId,
             onFatal: () => { session.ended = true; void hangup(session); },
             idleTimeoutMs: IDLE_SECONDS * 1000,
+            singleCard, diagnostics,
           });
           await session.control.ready;
           if (session.ended || request.signal.aborted) {
@@ -337,7 +341,8 @@ export function createSessionService(options: Options) {
             try { output.close(); } catch { /* The browser may already have canceled. */ }
           };
           unsubscribe = control.subscribe((event) => {
-            if (finished || (event.type === 'caption' && !session.captions)) return;
+            if (finished || (event.type === 'caption' && !session.captions && !session.diagnostics)
+              || (event.type === 'diagnostic' && !session.diagnostics)) return;
             output.enqueue(encoder.encode(`data: ${JSON.stringify(event)}\n\n`));
             if (event.type === 'ended') end();
           });

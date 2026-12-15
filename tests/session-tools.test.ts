@@ -5,6 +5,7 @@ import { createSessionService } from '../lib/session-server';
 import type { VoiceControl, VoiceControlOptions, VoiceStatus } from '../lib/voice-tools';
 import { SESSION_SECONDS } from '../lib/session-config';
 import { emptyDisplay, type ExplorationAction } from '../lib/visual-contracts';
+import { SINGLE_CARD_INSTRUCTIONS, SINGLE_CARD_TOOLS, VOICE_TOOLS } from '../lib/voice-tools';
 
 const origin = 'http://127.0.0.1:3210';
 const id = 'e506c426-a37d-4ad6-a62b-2d26e5532a83';
@@ -57,6 +58,41 @@ function setup(ready = Promise.resolve()) {
   });
   return { service, selected, actions, requests, listeners, screens, closed: () => closed, factoryOptions: () => factoryOptions };
 }
+
+test('single-card mode and diagnostic events require an explicit session opt-in', async () => {
+  const diagnostic = { type: 'diagnostic', fields: { event: 'tool', tool: 'show_stories' } } as const;
+  const caption = { type: 'caption', fragment: { role: 'user', delta: 'Go back', start_ms: 0, end_ms: 100 } } as const;
+  const marker = { type: 'research', busy: false, message: 'marker', revision: 0 } as const;
+  for (const [headers, enabled] of [
+    [{}, false],
+    [{ 'X-News-Diagnostics': 'true' }, false],
+    [{ 'X-News-Mode': 'single_card', 'X-News-Diagnostics': 'true' }, true],
+  ] as const) {
+    const t = setup();
+    assert.equal((await t.service.POST(request('', 'POST', sdp, headers))).status, 200);
+    assert.equal(t.factoryOptions()?.singleCard, enabled);
+    assert.equal(t.factoryOptions()?.diagnostics, enabled);
+    const reader = (await t.service.EVENTS(request('/events'))).body!.getReader();
+    await reader.read();
+    for (const listener of t.listeners) { listener(diagnostic); listener(caption); listener(marker); }
+    if (enabled) {
+      assert.deepEqual(JSON.parse(new TextDecoder().decode((await reader.read()).value).slice(6)), diagnostic);
+      assert.deepEqual(JSON.parse(new TextDecoder().decode((await reader.read()).value).slice(6)), caption);
+    }
+    assert.deepEqual(JSON.parse(new TextDecoder().decode((await reader.read()).value).slice(6)), marker);
+    await reader.cancel();
+    await t.service.DELETE(request('', 'DELETE'));
+  }
+});
+
+test('single-card tools omit hidden path controls while retaining visible navigation and analysis', () => {
+  const names = SINGLE_CARD_TOOLS.map(tool => tool.name);
+  for (const required of ['show_stories', 'scroll_page', 'get_screen', 'choose_story', 'show_analysis']) assert.ok(names.includes(required as typeof names[number]));
+  for (const hidden of ['choose_path', 'navigate_path', 'spotlight_path', 'start_walkthrough', 'compare_paths']) assert.ok(!names.includes(hidden as typeof names[number]));
+  assert.ok(VOICE_TOOLS.some(tool => tool.name === 'start_walkthrough'));
+  assert.match(SINGLE_CARD_INSTRUCTIONS, /single|one dynamic conversation information card/i);
+  assert.match(SINGLE_CARD_INSTRUCTIONS, /Never say an action succeeded before its tool confirms/);
+});
 
 test('visual actions use only the active call and reject malformed or cross-origin requests', async () => {
   const t = setup();

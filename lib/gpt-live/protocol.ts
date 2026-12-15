@@ -14,8 +14,9 @@ export type LiveAudioState = { inputActive: boolean; outputActive: boolean };
 export type LiveTranscript = { role: 'user' | 'assistant'; delta: string; start_ms: number; end_ms: number };
 export type LiveUsage = { seconds?: number; finalized: boolean; reason?: string };
 export type LiveHistory = { role: 'user' | 'assistant'; text: string }[];
-export function liveSessionConfig(history: LiveHistory = [], voice: NewsVoice = LIVE_VOICE) {
-  return { model: LIVE_MODEL, instructions: LIVE_INSTRUCTIONS, store: false,
+export function liveSessionConfig(history: LiveHistory = [], voice: NewsVoice = LIVE_VOICE, singleCard = false) {
+  const instructions = singleCard ? `${LIVE_INSTRUCTIONS}\nFor every request to navigate, scroll, return to all stories, select a story, or change the visible screen, delegate immediately. Never promise or acknowledge a navigation action without a confirmed result. Stay quiet while the app carries out navigation. Do not refer to saved possibility cards or a guided options walkthrough. Use the single conversation information card for follow-up analysis.` : LIVE_INSTRUCTIONS;
+  return { model: LIVE_MODEL, instructions, store: false,
     delegation: { type: 'client' }, audio: { output: { voice } },
     input: history.slice(-8).map(item => ({ type: 'message', role: item.role,
       content: [{ type: item.role === 'user' ? 'input_text' : 'output_text', text: item.text.slice(0, 2000) }] })),

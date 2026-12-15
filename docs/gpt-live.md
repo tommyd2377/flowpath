@@ -42,6 +42,14 @@ Studio's **End voice after inactivity** setting defaults to one minute and is pe
 
 Studio's daily voice allowance now bounds session starts/openings and delegated backend tasks, not individual sentences spoken by the continuous frontend. Independent hard session limits bound voice duration, including small talk and silence. Live duration and Luna token observations are operational measurements; they are not Stripe charges or reconciled monetary balances. The synthetic billing ledger and Stripe test controls remain separate and do not authorize live AI calls.
 
+## iPhone single-card sessions
+
+The native client opts in with `newsMode: "single_card"` on the session POST frame. Older clients keep the existing tools. In this mode the app shows one follow-up card for comparisons, scenarios or research. It keeps the story and evidence available. The initial research pipeline can still build a map internally. The native analyst receives the reporting without the map controls or walkthrough.
+
+When Live delegates a clear standalone navigation request, the server routes it directly. Other requests can use the same tools through the analyst. The phone reports the current view, visible items and scroll position, including after a command. Only a matching receipt can confirm a return to visible articles. A changed view, boundary, timeout or interruption must not be treated as successful movement. A return uses the existing briefing, even when the voice session began inside an article.
+
+With explicit diagnostic opt-in, the phone receives streamed speech fragments and correlated action, screen and result events on the existing session. These events are separate from the captions preference. Marked reports are managed by the test app on the phone. There is no report upload endpoint.
+
 ## Verification boundary
 
 Offline unit and browser tests use synthetic data, provider events and audio levels. They validate request schemas, tool limits, cancellation, publication boundaries, readiness and close handling. They do not establish model quality, provider account access, audio-only SDP interoperability, production hosting lifetime, or an iPhone echo fix. Those require a separately authorized live test. The seven pre-recorded samples were generated once using GPT-Live-1.1. Generating a new set requires a separate approved live-call budget.
