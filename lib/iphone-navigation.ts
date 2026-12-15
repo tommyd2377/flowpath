@@ -1,14 +1,17 @@
 import type { ScrollArgs } from './screen-contracts';
 
-type Navigation = { name: 'show_stories'; args: Record<string, never> } | { name: 'scroll_page'; args: ScrollArgs };
+type Navigation = { name: 'show_stories' | 'choose_story'; args: Record<string, never> } | { name: 'scroll_page'; args: ScrollArgs };
 
 // Only unambiguous, standalone imperatives get the fast path. Questions about a
 // past action, negations and requests with a second task need the full context.
 export function iphoneNavigation(transcript: string): Navigation | undefined {
   if (transcript.length > 240) return;
   const words = transcript.toLowerCase().replace(/[.,!?…]/g, ' ').replace(/\s+/g, ' ').trim()
-    .replace(/^(?:(?:okay|ok|hey|please|um|uh|can you|could you|would you) )+/, '')
+    .replace(/^(?:(?:okay|ok|all right|alright|yeah|yes|hey|please|um|uh|can you|could you|would you) )+/, '')
     .replace(/ please$/, '');
+  if (/^open(?: up)? (?:it|this|that|this one|that one|the story|the article|this story|that story|this article|that article)$/.test(words)) {
+    return { name: 'choose_story', args: {} };
+  }
   if (/^(?:go back |back )?(?:(?:go |take me |bring me |get me )?back to |(?:return|go|take me) to |show (?:me )?)(?:all )?(?:the )?(?:news )?(?:articles|stories|headlines|briefing|story list|article list|list of (?:articles|stories))$/.test(words)
     || /^(?:go back|take me back|back|all stories|all articles|back to the list)$/.test(words)) {
     return { name: 'show_stories', args: {} };

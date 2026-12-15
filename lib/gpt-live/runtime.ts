@@ -5,8 +5,9 @@ export type LiveSocket = Pick<WebSocket, 'readyState' | 'send' | 'close' | 'term
 export type LiveRuntimeOptions = {
   sessionId: string; apiKey: string; history?: LiveHistory; signal?: AbortSignal;
   acceptDelegation?: (id: string) => boolean;
-  delegate: (context: { transcripts: LiveTranscript[]; history: LiveHistory; report: (kind: 'thinking' | 'commentary', text: string) => void }, signal: AbortSignal) => Promise<{ text: string; silent?: boolean }>;
+  delegate: (context: { transcripts: LiveTranscript[]; history: LiveHistory; report: (kind: 'thinking' | 'commentary', text: string) => void }, signal: AbortSignal, local: boolean) => Promise<{ text: string; silent?: boolean }>;
   onTranscript?: (fragment: LiveTranscript) => void;
+  onLateDelegation?: () => void;
   onUsage?: (usage: LiveUsage) => void; onBusy?: (busy: boolean) => void;
   onTaskError?: (message: string) => void;
   onFatal: (message: string) => void;
@@ -43,6 +44,7 @@ export function createLiveRuntime(options: LiveRuntimeOptions) {
   let audio: LiveAudioState = { inputActive: false, outputActive: false };
   const transcripts: LiveTranscript[] = [];
   let userFragments = 0, dispatchedFragments = 0, reservedFragments = 0;
+  let handledLocally = 0, nextSpeechStart: number | undefined;
   const seen = new Set<string>(), delegations = new Set<string>();
   let resolveReady!: () => void, rejectReady!: (error: Error) => void, resolveClosed!: (usage: LiveUsage) => void;
   const ready = new Promise<void>((resolve, reject) => { resolveReady = resolve; rejectReady = reject; });
@@ -90,8 +92,24 @@ export function createLiveRuntime(options: LiveRuntimeOptions) {
     return closed;
   }
   function abort() { void close(); }
-  async function run(id: string, offset?: number) {
-    if (!enabled || closing) { pending = { id, offset }; return; }
+  async function run(id: string | null, offset?: number) {
+    if (!enabled || closing) { if (id) pending = { id, offset }; return; }
+    // A delayed handoff must not cancel a command while the phone is acknowledging it.
+    // Another handoff can precede the NEXT transcript. Give it the usual grace period
+    // without claiming any speech until its timestamp matches the new utterance.
+    if (id && handledLocally > 0) {
+      if (handledLocally === userFragments && offset !== undefined &&
+          offset > (transcripts.findLast(item => item.role === 'user')?.end_ms ?? 0) + 150) {
+        const priorEpoch = epoch;
+        await new Promise<void>(resolve => setTimeout(resolve, 350));
+        if (closing || priorEpoch !== epoch) return;
+      }
+      if (handledLocally === userFragments ||
+          (offset !== undefined && nextSpeechStart !== undefined && offset < nextSpeechStart)) {
+        options.onLateDelegation?.();
+        return;
+      }
+    }
     // Give a missing transcript time to arrive before considering this a
     // request. Never reuse an earlier utterance for a new delegation.
     const needsTranscript = userFragments <= Math.max(dispatchedFragments, reservedFragments);
@@ -99,7 +117,7 @@ export function createLiveRuntime(options: LiveRuntimeOptions) {
     // offset is the event time, so allow normal timing differences. A large
     // gap indicates that recent transcript fragments might still be in flight.
     const transcriptMayBeLate = offset !== undefined && latestUser !== undefined && offset - latestUser.end_ms > 150;
-    if (!needsTranscript && options.acceptDelegation?.(id) === false) return;
+    if (id && !needsTranscript && options.acceptDelegation?.(id) === false) return;
     task?.abort();
     const previousReservation = reservedFragments;
     reservedFragments = userFragments;
@@ -114,20 +132,20 @@ export function createLiveRuntime(options: LiveRuntimeOptions) {
       if (needsTranscript || transcriptMayBeLate || audio.inputActive) {
         await Promise.race([new Promise<void>(resolve => setTimeout(resolve, 350)), aborted]);
         signal.throwIfAborted();
-        if (needsTranscript && options.acceptDelegation?.(id) === false) return;
+        if (id && needsTranscript && options.acceptDelegation?.(id) === false) return;
       }
       if (userFragments <= Math.max(dispatchedFragments, needsTranscript ? previousReservation : 0)) {
         append('commentary', 'Please repeat what you would like help with.', id);
         return;
       }
       dispatchedFragments = userFragments;
-      // A delegation is a task signal, not text. Preserve exact transcript fragments.
+      // Preserve the exact transcript for both paths. Local commands have no provider ID.
       const context = { history: options.history ?? [], transcripts: transcripts.map(item => ({ ...item })),
         report: (kind: 'thinking' | 'commentary', text: string) => { if (!closing && version === epoch && !signal.aborted) append(kind, text, id); } };
       if (!context.transcripts.some(item => item.role === 'user')) {
         append('commentary', 'Please repeat what you would like help with.', id); return;
       }
-      const result = await Promise.race([options.delegate(context, signal), aborted]);
+      const result = await Promise.race([options.delegate(context, signal, id === null), aborted]);
       signal.throwIfAborted();
       if (closing || version !== epoch) return;
       if (!result.silent) append('commentary', result.text, id);
@@ -167,7 +185,10 @@ export function createLiveRuntime(options: LiveRuntimeOptions) {
           || !Number.isFinite(event.start_ms) || !Number.isFinite(event.end_ms) || event.start_ms < 0 || event.end_ms < event.start_ms) throw new Error();
         const fragment: LiveTranscript = { role: event.type === 'session.input_transcript.delta' ? 'user' : 'assistant', delta: event.delta, start_ms: event.start_ms, end_ms: event.end_ms };
         transcripts.push(fragment);
-        if (fragment.role === 'user' && fragment.delta.trim()) userFragments++;
+        if (fragment.role === 'user' && fragment.delta.trim()) {
+          if (handledLocally && handledLocally === userFragments) nextSpeechStart = fragment.start_ms;
+          userFragments++;
+        }
         while (transcripts.length > 512 || transcripts.reduce((n, item) => n + item.delta.length, 0) > 32_000) transcripts.shift();
         options.onTranscript?.(fragment);
       } else if (event.type === 'session.delegation.created') {
@@ -188,6 +209,15 @@ export function createLiveRuntime(options: LiveRuntimeOptions) {
   if (options.signal?.aborted) abort();
   return {
     ready, closed, close, append,
+    dispatchRecognizedCommand() {
+      if (!enabled || closing || audio.inputActive || userFragments <= Math.max(dispatchedFragments, reservedFragments)) return false;
+      handledLocally = userFragments;
+      void run(null);
+      return true;
+    },
+    discardPendingSpeech() {
+      handledLocally = dispatchedFragments = userFragments;
+    },
     start() { if (closing || enabled) return; enabled = true; append('instructions', 'The application is ready. Listen and respond to the caller now.'); if (pending) { const item = pending; pending = undefined; void run(item.id, item.offset); } },
     interrupt() { task?.abort(); task = undefined; epoch++; pending = undefined; options.onBusy?.(false); append('instructions', 'Stop speaking now. The user changed the page or task. Discard the previous pending answer and use the new application context.'); },
     observeAudio(next: LiveAudioState) { audio = next; },

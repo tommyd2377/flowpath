@@ -7,7 +7,7 @@ import type { LiveAudioState } from './gpt-live/protocol';
 import { DetailTargetSchema, ScrollArgsSchema, catalogScreenReady, pathScreenReady, screenContextKey, type ScreenReport, type ScreenRequest, type ScreenSnapshot, type ScrollArgs } from './screen-contracts';
 import { SINGLE_CARD_INSTRUCTIONS, SINGLE_CARD_TOOLS, VOICE_INSTRUCTIONS, VOICE_TOOLS, type ExplorationBackend, type VoiceControl, type VoiceControlOptions, type VoiceStatus } from './voice-tools';
 import { iphoneNavigation } from './iphone-navigation';
-import { displayResult, emptyDisplay, InsightSchema, type ExplorationAction } from './visual-contracts';
+import { displayResult, emptyDisplay, InsightSchema, ResearchDisplaySchema, type ExplorationAction, type ResearchDisplay } from './visual-contracts';
 import { storyCatalogMetadata, toStoryHeadline, type CuratedStory } from './story-contracts';
 import { EventSnapshotSchema } from './atlas/contracts';
 import { createPossibilityWalkthrough } from './possibility-walkthrough';
@@ -49,11 +49,51 @@ export function createRealtimeControl(options: Options): VoiceControl {
       emit({ type: 'diagnostic', fields: { source: 'server', event, revision: String(revision), ...fields } });
     }
   };
-  let freshSpeech = '', lastSpeechEnd = -1, assistantReplied = false;
+  let freshSpeech = '', lastSpeechEnd = -1, reply = '';
+  let commandTimer: ReturnType<typeof setTimeout> | undefined;
   let turn = 0;
+  function clearSpeech(reason?: string) {
+    clearTimeout(commandTimer);
+    const command = iphoneNavigation(freshSpeech);
+    if (reason && command) trace('navigation skipped', { action: command.name, reason });
+    freshSpeech = ''; reply = ''; lastSpeechEnd = -1;
+  }
+  function scheduleCommand() {
+    clearTimeout(commandTimer);
+    const command = iphoneNavigation(freshSpeech);
+    if (closed || !freshSpeech.trim()) return;
+    if (!command) {
+      if (options.diagnostics) {
+        commandTimer = setTimeout(() => trace('speech pending', { reason: 'no standalone command or handoff yet' }), 1200);
+        commandTimer.unref?.();
+      }
+      return;
+    }
+    const target = screenContextKey(display);
+    const focus = display.spotlightStoryId;
+    const catalog = display.storyCatalogId;
+    // Only a complete standalone command may run without a model handoff.
+    // Later words (including "and ...") replace the candidate before execution.
+    commandTimer = setTimeout(() => {
+      if (closed) return;
+      if (target !== screenContextKey(display) || catalog !== display.storyCatalogId ||
+          (command.name === 'choose_story' && focus !== display.spotlightStoryId) || observedScreen?.screen.hidden) {
+        clearSpeech('screen changed or hidden');
+        live.discardPendingSpeech();
+        return;
+      }
+      if (live.audio.inputActive) {
+        trace('navigation deferred', { action: command.name, reason: 'user still speaking' });
+        return;
+      }
+      if (!live.dispatchRecognizedCommand()) trace('navigation skipped', { action: command.name, reason: 'turn already claimed' });
+    }, 650);
+    commandTimer.unref?.();
+  }
   const screenFields = (screen?: ScreenSnapshot): Record<string, string> => screen ? {
     view: screen.view, contextKey: screen.contextKey, after: String(screen.scrollY),
     visibleStories: screen.visibleStoryIds.join(', '), visibleSections: screen.visibleSections.join(', '),
+    focusedStoryId: screen.focusedStoryId ?? '',
     screenContext: screen.primarySection ?? '', storyId: screen.view === 'exploration' ? display.headline?.id ?? '' : '',
   } : { screenContext: 'unavailable' };
   const idle = createLiveIdleTimer({
@@ -284,6 +324,22 @@ export function createRealtimeControl(options: Options): VoiceControl {
     signal.throwIfAborted();
     if (saved?.id === id && currentContext().currentScreen?.screen.renderedStoryIds?.includes(id)) return saved;
   }
+  function focusedStory() {
+    const id = display.spotlightStoryId;
+    const screen = currentContext().currentScreen?.screen;
+    return id && screen?.view === 'stories' && screen.focusedStoryId === id && screen.visibleStoryIds.includes(id) ? id : undefined;
+  }
+  async function openFocused(id: string | undefined, signal: AbortSignal, turnId: string) {
+    if (!id || display.view !== 'stories' || display.spotlightStoryId !== id) return false;
+    if (!currentContext().currentScreen) await requestScreen(signal);
+    if (focusedStory() !== id) return false;
+    const item = await briefingItem(id, signal);
+    signal.throwIfAborted();
+    if (!item || focusedStory() !== id || closed) return false;
+    trace('opening focused story', { turnId, storyId: id });
+    beginStory(id, true, item);
+    return true;
+  }
   // A client can start voice from an already open article. Its local briefing
   // still exists even if no catalog has been fetched in this voice session.
   async function returnToBriefing(signal: AbortSignal) {
@@ -353,9 +409,10 @@ export function createRealtimeControl(options: Options): VoiceControl {
     return { kind: 'path_preview', researchPending: true, node, headline: display.headline,
       attribution: 'Existing hypothetical path and assumptions. Deeper possibilities are still pending; this is not new reporting.' };
   };
-  async function execute(name: string, rawArgs: string, signal: AbortSignal, searchedThisTurn = false) {
+  async function execute(name: string, rawArgs: string, signal: AbortSignal, turnId: string,
+    searchedThisTurn: boolean, focusedAtStart?: string, followUpResearch?: ResearchDisplay) {
     if (++toolCalls > 64) throw new Error('This conversation has reached its tool limit.');
-    const version = revision;
+    let version = revision;
     let silent = false;
     const operation = async () => {
             if (!tools.some((tool) => tool.name === name) || rawArgs.length > (name === 'show_analysis' ? 12288 : 4096)) return { error: 'This exploration tool request is not supported.' };
@@ -482,15 +539,32 @@ export function createRealtimeControl(options: Options): VoiceControl {
               beginStory(storyId, true, chosen);
               return selectionContext ?? { kind: 'story_preview', researchPending: true, title: chosen.title, summary: chosen.summary, publisher: chosen.publisher };
             }
-            if (options.singleCard && ['show_analysis', 'get_exploration', 'retry_story'].includes(name)
+            if (options.singleCard && ['get_exploration', 'retry_story'].includes(name)
               && (display.view !== 'exploration' || !display.headline || display.headline.id !== story)) {
               return { error: 'The briefing is visible. Open the requested story before using its details or showing a follow-up card.' };
             }
             if (name === 'show_analysis') {
+              if (options.singleCard && 'storyId' in args) {
+                if (args.storyId !== (display.view === 'stories' ? focusedAtStart : story)) {
+                  return { error: 'The requested story is no longer in focus. Answer aloud.', reason: 'focus changed' };
+                }
+                delete args.storyId;
+              }
               const insight = InsightSchema.safeParse(args);
-              if (!insight.success) return { error: 'The visual analysis must be a concise title, summary, points, assumptions and signals.' };
+              if (!insight.success) return { error: 'The visual analysis must be a concise title, summary, points, assumptions and signals.', reason: 'invalid card' };
+              if (options.singleCard && display.view === 'stories') {
+                // Recheck the same visible highlight after any slow search, before changing the page.
+                if (!await openFocused(focusedAtStart, signal, turnId)) {
+                  return { error: 'No matching story is highlighted. Answer aloud without changing the screen.', reason: 'no matching visible highlight' };
+                }
+                version = revision;
+              }
+              if (options.singleCard && (!display.headline || display.headline.id !== story)) {
+                return { error: 'Open the requested story first.', reason: 'no open story' };
+              }
               stopBriefing();
-              display = { ...display, insight: insight.data, view: 'exploration', ...(options.singleCard && !searchedThisTurn ? { research: null } : {}) };
+              display = { ...display, insight: insight.data, view: 'exploration',
+                ...(options.singleCard && !searchedThisTurn ? { research: story === focusedAtStart ? followUpResearch ?? null : null } : {}) };
               emit({ type: 'display', display, revision });
               return { shown: true };
             }
@@ -544,48 +618,79 @@ export function createRealtimeControl(options: Options): VoiceControl {
     onFatal: () => { if (!closed) { void close('The voice connection was interrupted.', true); options.onFatal(); } },
     onUsage: usage => { emit({ type: 'usage', ...usage }); },
     onTaskError: message => trace('voice task failed', { turnId: String(turn), reason: message }),
+    onLateDelegation: () => trace('handoff ignored', { turnId: String(turn), reason: 'speech already handled or superseded' }),
     // Narrating the app-owned guide must not start a fresh backend job from
     // the same old user request. A new user transcript unlocks delegation.
     acceptDelegation: () => guidedRequestVersion === undefined || userTranscriptVersion > guidedRequestVersion,
     onBusy: busy => { idle.observeBusy(busy || pending > 0 || openingPending); emit({ type: 'research', busy: busy || pending > 0, message: '', revision }); if (!busy) { walkthrough.tick(); offerWalkthrough(); } },
     onTranscript: fragment => {
       emit({ type: 'caption', fragment });
-      if (options.singleCard && fragment.delta.trim() && fragment.role === 'assistant') assistantReplied = true;
+      if (options.singleCard && fragment.role === 'assistant' && freshSpeech) reply = (reply + fragment.delta).slice(0, 100);
       if (options.singleCard && fragment.role === 'user') {
-        // Small talk may never delegate. Don't attach it to the next command.
-        if (assistantReplied || fragment.start_ms - lastSpeechEnd > 1_500) freshSpeech = '';
-        assistantReplied = false;
+        // A short acknowledgment can overlap the middle of a user's command.
+        // A substantive reply or a long pause starts a different utterance.
+        const acknowledgment = /^(?:m+[- ]?h*m*|uh[- ]?huh|ok(?:ay)?|yeah|sure|right)[.,!… ]*$/i.test(reply.trim());
+        if (fragment.start_ms - lastSpeechEnd > 1_500 || (reply.trim() && !acknowledgment)) clearSpeech('new utterance');
+        reply = '';
         lastSpeechEnd = fragment.end_ms;
         if (freshSpeech.length <= 240) freshSpeech += fragment.delta;
+        scheduleCommand();
       }
       if (fragment.role === 'user' && fragment.delta.trim()) { userTranscriptVersion++; cancelOffer(); }
       else walkthrough.observeTranscript(fragment);
     },
-    delegate: async (conversation, signal) => {
+    delegate: async (conversation, signal, local) => {
       discussion++;
       cancelOffer(); stopWalkthrough(true);
       stopContinuation();
       stopBriefing(true);
       const turnId = String(++turn);
       const command = options.singleCard ? iphoneNavigation(freshSpeech) : undefined;
-      freshSpeech = '';
+      clearSpeech();
+      trace('speech routed', { turnId, action: command?.name ?? 'analyst', reason: local ? 'standalone transcript' : 'voice handoff' });
+      if (local && !command) return { text: '', silent: true };
       let searchedThisTurn = false;
+      let focusedAtStart: string | undefined;
+      let followUpResearch: ResearchDisplay | undefined;
       const runTool = async (name: string, args: string, task: AbortSignal) => {
         trace('action requested', { turnId, tool: name });
         const began = Date.now();
         try {
-          const response = await execute(name, args, task, searchedThisTurn);
-          if (name === 'search_web') searchedThisTurn = 'kind' in response.data && response.data.kind === 'web_research';
+          const response = await execute(name, args, task, turnId, searchedThisTurn, focusedAtStart, followUpResearch);
+          if (name === 'search_web') {
+            searchedThisTurn = 'kind' in response.data && response.data.kind === 'web_research';
+            if (focusedAtStart && 'findingsForSpeech' in response.data) {
+              followUpResearch = ResearchDisplaySchema.safeParse(response.data.findingsForSpeech).data;
+            }
+          }
           trace('action result', { turnId, tool: name, latency: String(Date.now() - began),
+            ...('error' in response.data ? { reason: name === 'show_analysis' && 'reason' in response.data
+              ? String(response.data.reason) : name === 'show_stories' ? 'briefing unconfirmed' : 'request rejected by tool' } : {}),
             result: 'error' in response.data ? 'failed' : 'outcome' in response.data ? String(response.data.outcome) : 'ok' });
           return options.singleCard ? { ...response, data: reportingOnly(response.data) } : response;
         } catch (error) {
-          trace('action result', { turnId, tool: name, result: task.aborted ? 'cancelled' : 'failed' });
+          trace('action result', { turnId, tool: name, result: task.aborted ? 'cancelled' : 'failed',
+            reason: task.aborted ? 'turn superseded or timed out' : 'tool execution failed' });
           throw error;
         }
       };
       if (command) {
         trace('direct navigation', { turnId, ...screenFields(currentContext().currentScreen?.screen) });
+        if (command.name === 'choose_story') {
+          if (++toolCalls > 64) throw new Error('This conversation has reached its tool limit.');
+          const id = display.spotlightStoryId ?? undefined;
+          if (!await openFocused(id, signal, turnId)) {
+            trace('navigation skipped', { turnId, action: command.name, reason: 'no matching visible highlight' });
+            return { text: 'Which story should I open?' };
+          }
+          const receipt = await requestScreen(signal);
+          if (receipt.outcome === 'ok' && 'screen' in receipt && receipt.screen.view === 'exploration'
+              && display.headline?.id === id && receipt.screen.visibleSections.includes('StoryOverview')) {
+            return { text: '', silent: true };
+          }
+          trace('navigation skipped', { turnId, action: command.name, reason: 'story display unconfirmed' });
+          return { text: 'I couldn’t confirm that on your screen.' };
+        }
         const result = await runTool(command.name, JSON.stringify(command.args), signal);
         if (result.silent) return { text: '', silent: true };
         if (result.data && 'outcome' in result.data && result.data.outcome === 'boundary') {
@@ -595,6 +700,7 @@ export function createRealtimeControl(options: Options): VoiceControl {
       }
       if (options.singleCard && !currentContext().currentScreen) await requestScreen(signal);
       const context = currentContext();
+      if (options.singleCard) focusedAtStart = focusedStory();
       trace('assistant context', { turnId, ...screenFields(context.currentScreen?.screen),
         screenAge: observedScreen ? String(Date.now() - observedScreen.at) : 'unknown' });
       const answer = await runLiveBackend({ apiKey: options.apiKey, fetch: options.fetch, signal,
@@ -607,7 +713,7 @@ export function createRealtimeControl(options: Options): VoiceControl {
   const ready = live.ready.then(() => { configured = true; live.start(); idle.start(); });
   async function close(message = 'Conversation ended. Tap the wave to reconnect.', error = false) {
     if (closed) return live.closed;
-    closed = true; idle.close(); stopBriefing(); stopContinuation(); controller.abort();
+    closed = true; clearSpeech(); idle.close(); stopBriefing(); stopContinuation(); controller.abort();
     cancelOffer(); walkthrough.stop();
     for (const finish of screenRequests.values()) finish(null);
     const result = await live.close();
@@ -617,8 +723,12 @@ export function createRealtimeControl(options: Options): VoiceControl {
   function beginStory(headlineId: string, fromTool = false, preview?: CuratedStory, opening = false) {
     if (closed || !configured) throw new Error('The voice connection is unavailable.');
     stopBriefing(); stopContinuation(); cancelOffer(); stopWalkthrough(true); discussion++;
+    if (!fromTool && (options.singleCard || story !== headlineId)) {
+      clearSpeech('manual story selection');
+      if (options.singleCard) live.discardPendingSpeech();
+      live.interrupt();
+    }
     if (story === headlineId) { display = { ...display, view: 'exploration' }; emit({ type: 'display', display, revision }); return revision; }
-    if (!fromTool) { freshSpeech = ''; live.interrupt(); }
     controller.abort(); controller = new AbortController();
     revision++; const version = revision; const signal = controller.signal;
     const introduction = opening ? undefined : continuationVersion;
@@ -664,6 +774,7 @@ export function createRealtimeControl(options: Options): VoiceControl {
     observeAudio(state: LiveAudioState) {
       const previous = live.audio; live.observeAudio(state);
       idle.observeAudio(state);
+      if (options.singleCard && previous.inputActive && !state.inputActive && freshSpeech) scheduleCommand();
       if (state.inputActive) {
         userHasSpoken = true;
         if (!previous.inputActive) {
@@ -693,7 +804,8 @@ export function createRealtimeControl(options: Options): VoiceControl {
     act(action: ExplorationAction, expectedHeadlineId?: string) {
       if (closed || !configured) throw new Error('The voice conversation is unavailable.');
       if (action.type === 'start_briefing') { startBriefing(); return revision; }
-      freshSpeech = '';
+      clearSpeech('manual navigation');
+      if (options.singleCard) live.discardPendingSpeech();
       if (action.type !== 'select_story' && expectedHeadlineId && expectedHeadlineId !== story) throw new Error('The selected story changed.');
       if (action.type === 'start_walkthrough' && walkthrough.active) return revision;
       cancelOffer(); stopWalkthrough(true);

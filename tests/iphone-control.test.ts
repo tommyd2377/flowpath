@@ -347,3 +347,93 @@ test('a longer session keeps returning, scrolling and receiving the right screen
   assert.equal(h.requests.length, 0);
   assert.equal(h.events.filter(e => e.type === 'diagnostic' && e.fields.event === 'screen receipt' && e.fields.result === 'ok').length, 40);
 });
+
+async function highlightFirst(h: Harness) {
+  h.control.act?.({ type: 'start_briefing' });
+  await turns();
+  const request = lastRequest(h);
+  const focus = { storyCatalogId: request.catalog!.id, renderedStoryIds: catalog.items.map(item => item.id),
+    focusedStoryId: catalog.items[0].id };
+  assert.equal(confirm(h, request, 'stories', focus), true);
+  await turns();
+  assert.equal(latestView(h).spotlightStoryId, focus.focusedStoryId);
+  return { request, focus };
+}
+
+test('a spoken open command needs no delegation, opens the visible highlight once and waits for the phone', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const h = await setup(); t.after(() => h.control.close());
+  const { focus } = await highlightFirst(h);
+  h.events.length = 0;
+  h.socket.sent.length = 0;
+  h.socket.frame({ type: 'session.input_transcript.delta', delta: 'Okay, open up the story.', start_ms: 0, end_ms: 500 });
+  h.socket.frame({ type: 'session.output_transcript.delta', delta: 'Okay.', start_ms: 510, end_ms: 600 });
+  t.mock.timers.tick(700); await turns();
+  const request = lastRequest(h);
+  assert.equal(latestView(h).headline?.id, focus.focusedStoryId);
+  assert.equal(latestView(h).view, 'exploration');
+  h.socket.frame({ type: 'session.delegation.created', offset_ms: 600, delegation: { id: 'late-open', target: 'client' } });
+  await turns();
+  assert.equal(confirm(h, request, 'exploration'), true);
+  await turns();
+  assert.equal(h.events.filter(e => e.type === 'story').length, 1);
+  assert.equal(h.events.filter(e => e.type === 'screen_request').length, 1);
+  assert.equal(h.requests.length, 0);
+  assert.equal(h.socket.sent.some(e => e.type === 'session.commentary.append'), false);
+  assert.ok(h.events.some(e => e.type === 'diagnostic' && e.fields.event === 'handoff ignored'));
+});
+
+test('no visible highlight prompts for clarification without choosing an arbitrary item', async t => {
+  const h = await setup(); t.after(() => h.control.close());
+  const { request, focus } = await highlightFirst(h);
+  h.control.observeScreen?.(snapshot(request, 'stories', { ...focus, focusedStoryId: null }), 1);
+  h.socket.user('Open it'); await turns();
+  assert.equal(latestView(h).view, 'stories');
+  assert.ok(h.socket.sent.some(e => e.type === 'session.commentary.append' && String(e.content).includes('Which story')));
+  assert.ok(h.events.some(e => e.type === 'diagnostic' && e.fields.reason === 'no matching visible highlight'));
+  assert.equal(h.requests.length, 0);
+});
+
+test('a follow-up opens the same highlighted story with one synthesis and the follow-up sources', async t => {
+  const source = { id: 's01', title: 'Example report', url: 'https://example.com/article', domain: 'example.com' };
+  const question = 'What is the political background?';
+  const card = { title: 'The politics', summary: 'A closer look.', points: [], assumptions: [], signals: [] };
+  for (const explicitTarget of [false, true]) {
+    let searches = 0;
+    const h = await setup({
+      output: [liveTool('search_web', { question })],
+      secondOutput: [liveTool('show_analysis', { ...card, ...(explicitTarget ? { storyId: catalog.items[0].id } : {}) })],
+      overrides: { search: async () => {
+        searches++;
+        return { kind: 'web_research', status: 'supported', question, researchedAt: new Date().toISOString(),
+          findings: [{ text: 'Example fact', sourceIds: [source.id] }], implications: [], uncertainties: [], sources: [source] };
+      } },
+    });
+    t.after(() => h.control.close());
+    const { focus } = await highlightFirst(h);
+    h.socket.user('The politics'); await turns();
+    assert.equal(latestView(h).view, 'exploration');
+    assert.equal(latestView(h).headline?.id, focus.focusedStoryId);
+    assert.deepEqual(latestView(h).insight, card);
+    assert.deepEqual(latestView(h).research?.sources, [source]);
+    assert.equal(h.events.filter(e => e.type === 'story').length, 1);
+    assert.equal(searches, 1);
+  }
+});
+
+test('a delayed analysis cannot open a story after a scroll removes the highlight', async t => {
+  let finish!: (value: object) => void;
+  const pending = new Promise<object>(resolve => { finish = resolve; });
+  const h = await setup({ output: [liveTool('search_web', { question: 'What next?' })],
+    secondOutput: [liveTool('show_analysis', { title: 'Example', summary: 'Analysis', points: [], assumptions: [], signals: [] })],
+    overrides: { search: async () => pending } });
+  t.after(() => h.control.close());
+  const { request, focus } = await highlightFirst(h);
+  h.socket.user('What next?'); await turns();
+  assert.equal(h.control.observeScreen?.(snapshot(request, 'stories', { ...focus, focusedStoryId: null,
+    visibleStoryIds: [catalog.items[1].id], fullyVisibleStoryIds: [catalog.items[1].id] }), 1), true);
+  finish({ answer: 'Example answer' }); await turns();
+  assert.equal(latestView(h).view, 'stories');
+  assert.equal(h.events.some(e => e.type === 'story'), false);
+  assert.ok(h.events.some(e => e.type === 'diagnostic' && e.fields.reason === 'no matching visible highlight'));
+});
