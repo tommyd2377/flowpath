@@ -147,6 +147,39 @@ test('story selection carries the opening flag only when explicitly supplied', a
   await service.DELETE(request('DELETE'));
 });
 
+test('interview settings and actions reach only the interview control', async () => {
+  const actions: string[] = [];
+  let configured: import('../lib/voice-tools').VoiceControlOptions | undefined;
+  let providerInstructions = '';
+  const service = createSessionService({ apiKey: () => FAKE_KEY,
+    fetch: async (input, init) => {
+      if (String(input).endsWith('/hangup')) return new Response(null, { status: 200 });
+      providerInstructions = JSON.parse(String(init?.body)).session.instructions;
+      return providerAnswer();
+    },
+    controlFactory: options => { configured = options; return {
+      ready: Promise.resolve(), selectStory: () => { throw new Error(); }, subscribe: () => () => {}, close: () => {},
+      interview: action => { actions.push(action); return 0; },
+    }; },
+  });
+  const offer = request('POST');
+  offer.headers.set('x-voice-installation', '805870b3-5892-4b81-aa00-fd65029ee606');
+  offer.headers.set('x-news-mode', 'single_card');
+  offer.headers.set('x-news-diagnostics', 'true');
+  offer.headers.set('x-news-briefing', JSON.stringify({ mode: 'interview' }));
+  assert.equal((await service.POST(offer)).status, 200);
+  assert.deepEqual(configured?.briefing, { mode: 'interview' });
+  assert.equal(configured?.diagnostics, false);
+  assert.match(providerInstructions, /interviewer/i);
+  const action = (body: object) => request('POST', { contentType: 'application/json', body: JSON.stringify(body) });
+  assert.equal((await service.ACTION(action({ action: { type: 'start_interview' } }))).status, 202);
+  assert.equal((await service.ACTION(action({ action: { type: 'finish_interview' } }))).status, 202);
+  assert.equal((await service.ACTION(action({ action: { type: 'finish_interview', extra: true } }))).status, 400);
+  assert.equal((await service.ACTION(action({ action: { type: 'show_stories' } }))).status, 400);
+  assert.deepEqual(actions, ['start_interview', 'finish_interview']);
+  await service.DELETE(request('DELETE'));
+});
+
 test('an oversized streamed offer is canceled without a provider call', async () => {
   const { service, calls } = setup();
   let canceled = false;

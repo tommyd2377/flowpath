@@ -22,7 +22,11 @@ const offer = 'v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\n';
 const answer = () => Response.json({ session: { id: 'live_mock' }, transport: { type: 'webrtc', sdp: offer } });
 
 test('hosted iPhone mode and diagnostics are forwarded only when explicitly selected', async () => {
-  for (const [newsMode, diagnostics] of [[undefined, true], ['single_card', false], ['single_card', true]] as const) {
+  for (const [newsMode, diagnostics, briefing] of [
+    [undefined, true, undefined], ['single_card', false, undefined], ['single_card', true, undefined],
+    ['single_card', true, { mode: 'interview' }],
+    ['single_card', true, { mode: 'personalized', depth: 'quick', minutes: 2, order: ['one', 'two'] }],
+  ] as const) {
     class FakeSocket extends EventEmitter {
       readyState = 1;
       bufferedAmount = 0;
@@ -39,10 +43,11 @@ test('hosted iPhone mode and diagnostics are forwarded only when explicitly sele
       shutdown: async () => true,
     } as unknown as ReturnType<typeof createSessionService>;
     const done = serveHostedSession(socket as unknown as WebSocket, { origin: 'https://flowpathapp.com', service, claim: async () => async () => {} });
-    socket.emit('message', Buffer.from(JSON.stringify({ id: randomUUID(), operation: 'POST', sessionId: randomUUID(), installationId: randomUUID(), body: offer, ...(newsMode ? { newsMode } : {}), diagnostics })), false);
+    socket.emit('message', Buffer.from(JSON.stringify({ id: randomUUID(), operation: 'POST', sessionId: randomUUID(), installationId: randomUUID(), body: offer, ...(newsMode ? { newsMode } : {}), diagnostics, briefing })), false);
     await new Promise<void>(resolve => setImmediate(resolve));
     assert.equal(received?.headers.get('x-news-mode'), newsMode ?? null);
-    assert.equal(received?.headers.get('x-news-diagnostics'), newsMode && diagnostics ? 'true' : null);
+    assert.equal(received?.headers.get('x-news-diagnostics'), newsMode && diagnostics && briefing?.mode !== 'interview' ? 'true' : null);
+    assert.deepEqual(JSON.parse(received?.headers.get('x-news-briefing') ?? 'null'), briefing ?? null);
     assert.equal(socket.sent.length, 1);
     socket.emit('close');
     await done;

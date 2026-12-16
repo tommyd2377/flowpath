@@ -103,6 +103,7 @@ export type ExplorationBackend = {
 };
 
 export type VoiceStatus =
+  | { type: 'briefing_draft'; profile: import('./briefing-interview').InterviewProfile }
   | { type: 'caption'; fragment: LiveTranscript }
   | { type: 'diagnostic'; fields: Record<string, string> }
   | ({ type: 'usage' } & LiveUsage)
@@ -115,6 +116,7 @@ export type VoiceStatus =
 
 export type VoiceControl = {
   ready: Promise<void>;
+  interview?(action: 'start_interview' | 'finish_interview'): number;
   selectStory(headlineId: string, opening?: boolean): number;
   act?(action: ExplorationAction, expectedHeadlineId?: string): number;
   subscribe(listener: (event: VoiceStatus) => void): () => void;
@@ -125,6 +127,7 @@ export type VoiceControl = {
 };
 
 export type VoiceControlOptions = {
+  briefing?: import('./briefing-guidance').BriefingGuidance;
   callId: string;
   apiKey: string;
   installationId: string;

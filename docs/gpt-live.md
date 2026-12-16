@@ -2,6 +2,14 @@
 
 The independent FlowPath news app owns its local `lib/gpt-live/{protocol,backend,runtime,browser,idle}.ts` implementation. Its build and tests do not require a sibling Studio checkout or byte-identical files in another application. Studio's former shared implementation is historical context; the news app's voice runtime and app-specific tool adapters can evolve independently.
 
+## Optional iPhone briefing setup
+
+The iPhone can start an isolated voice interview in single-card mode. The server processes the conversation in memory and requests a structured draft for review. No interview diagnostics, story tools or database profile writes run in this mode. A new utterance cancels a pending manual review. Only tapping Save writes a profile to the phone, where it can be edited or deleted. The interview uses OpenAI for audio and text processing.
+
+For later briefings, the phone keeps the lead three stories and ranks the rest locally using words from the reader’s interests, region, background and learning goals. Only ordered public story IDs, available minutes and desired depth accompany a personalized voice session. A changed edition uses its original order until the phone can rank it again. The time preference guides pacing within the existing session limit. Spoken overrides apply to the conversation.
+
+Standalone numbered requests use the current displayed briefing order. The server checks the story ID against saved reporting and waits for the phone to confirm the story overview. A greeting alone never authorizes navigation.
+
 ## Shared path
 
 Browser microphone and speaker → audio-only WebRTC → GPT-Live-1.1 (Marin by default). The application server creates the session with `POST /v1/live/sessions`, reads the JSON session ID and SDP answer, and attaches to `/v1/live/sessions/{id}/attach`. The browser has no provider command channel or provider credentials. Browser media readiness precedes the opening message. ICE gathering completes before the offer is submitted.

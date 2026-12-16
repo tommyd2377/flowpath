@@ -15,7 +15,7 @@ export type LiveTranscript = { role: 'user' | 'assistant'; delta: string; start_
 export type LiveUsage = { seconds?: number; finalized: boolean; reason?: string };
 export type LiveHistory = { role: 'user' | 'assistant'; text: string }[];
 export function liveSessionConfig(history: LiveHistory = [], voice: NewsVoice = LIVE_VOICE, singleCard = false) {
-  const instructions = singleCard ? `${LIVE_INSTRUCTIONS}\nFor every request to navigate, scroll, return to all stories, select a story, or change the visible screen, delegate immediately. Never promise or acknowledge a navigation action without a confirmed result. Stay quiet while the app carries out navigation. Do not refer to saved possibility cards or a guided options walkthrough. Use the single conversation information card for follow-up analysis.` : LIVE_INSTRUCTIONS;
+  const instructions = singleCard ? `${LIVE_INSTRUCTIONS}\nFor every request to navigate, scroll, return to all stories, select a story, or change the visible screen, delegate immediately. Never promise or acknowledge a navigation action without a confirmed result. Stay quiet while the app carries out navigation. Never say you are going back, opening, or working on a screen change. A greeting such as “Hey” or a cut-off utterance is not a command. Ask what they want without inferring an action from earlier turns. Do not refer to saved possibility cards or a guided options walkthrough. Use the single conversation information card for follow-up analysis.` : LIVE_INSTRUCTIONS;
   return { model: LIVE_MODEL, instructions, store: false,
     delegation: { type: 'client' }, audio: { output: { voice } },
     input: history.slice(-8).map(item => ({ type: 'message', role: item.role,

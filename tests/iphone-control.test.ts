@@ -14,12 +14,12 @@ const catalog: StoryCatalogResponse = {
   items: FIXTURE_HEADLINES.map(headline => ({ ...headline, summary: headline.title, whyItMatters: 'A possible development.', scope: 'both', headlines: [headline], contextSources: [] })),
 };
 
-async function setup(options: { singleCard?: boolean; diagnostics?: boolean; overrides?: Partial<ExplorationBackend>; output?: unknown[]; secondOutput?: unknown[] } = {}) {
+async function setup(options: { singleCard?: boolean; diagnostics?: boolean; overrides?: Partial<ExplorationBackend>; output?: unknown[]; secondOutput?: unknown[]; briefing?: import('../lib/briefing-guidance').BriefingGuidance } = {}) {
   const socket = new FakeLiveSocket();
   const events: VoiceStatus[] = [];
   const requests: Record<string, unknown>[] = [];
   const control = createRealtimeControl({ callId: 'live_fixture', apiKey: 'synthetic', installationId: 'fixture',
-    singleCard: options.singleCard ?? true, diagnostics: options.diagnostics ?? true, onFatal() {},
+    briefing: options.briefing, singleCard: options.singleCard ?? true, diagnostics: options.diagnostics ?? true, onFatal() {},
     socketFactory: () => socket as unknown as WebSocket,
     fetch: async (_url, init) => {
       requests.push(JSON.parse(String(init?.body)));
@@ -436,4 +436,79 @@ test('a delayed analysis cannot open a story after a scroll removes the highligh
   assert.equal(latestView(h).view, 'stories');
   assert.equal(h.events.some(e => e.type === 'story'), false);
   assert.ok(h.events.some(e => e.type === 'diagnostic' && e.fields.reason === 'no matching visible highlight'));
+});
+
+
+test('numbered open uses the rendered order and waits for a phone receipt without an analyst call', async t => {
+  const items = Array.from({ length: 5 }, (_, i) => ({ ...catalog.items[i % catalog.items.length], id: `fixture-${i + 1}` }));
+  const h = await setup({ overrides: { listStories: async () => ({ ...catalog, items }),
+    getStoryPreview: async id => items.find(item => item.id === id) ?? null,
+    selectStory: async (_installation, id) => ({ headline: items.find(item => item.id === id) }) } });
+  t.after(() => h.control.close());
+  h.control.act?.({ type: 'start_briefing' }); await turns();
+  const first = lastRequest(h);
+  assert.equal(confirm(h, first, 'stories', { storyCatalogId: first.catalog!.id, renderedStoryIds: items.map(x => x.id),
+    visibleStoryIds: [items[0].id], fullyVisibleStoryIds: [items[0].id], focusedStoryId: items[0].id }), true);
+  await turns(); h.events.length = 0; h.socket.sent.length = 0;
+  h.socket.user('Open up number five'); await turns();
+  assert.equal(latestView(h).headline?.id, items[4].id);
+  const request = lastRequest(h);
+  assert.equal(request.scroll, undefined);
+  assert.equal(h.requests.length, 0);
+  assert.equal(confirm(h, request, 'exploration'), true); await turns();
+  assert.equal(h.socket.sent.some(e => e.type === 'session.commentary.append'), false);
+});
+
+test('a nonexistent story number requests clarification without changing the screen', async t => {
+  const h = await setup(); t.after(() => h.control.close());
+  await highlightFirst(h); h.socket.sent.length = 0;
+  h.socket.user('Open number twenty'); await turns();
+  assert.equal(latestView(h).view, 'stories');
+  assert.equal(h.events.some(e => e.type === 'story'), false);
+  assert.equal(h.requests.length, 0);
+  assert.ok(h.socket.sent.some(e => e.type === 'session.commentary.append'));
+});
+
+test('hey alone never dispatches navigation', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const h = await setup(); t.after(() => h.control.close());
+  h.control.selectStory(catalog.items[0].id); await turns(); h.events.length = 0;
+  h.socket.frame({ type: 'session.input_transcript.delta', delta: 'Hey', start_ms: 0, end_ms: 100 });
+  t.mock.timers.tick(1200); await turns();
+  assert.equal(h.events.some(e => e.type === 'screen_request'), false);
+  assert.equal(h.requests.length, 0);
+});
+
+test('personalized briefing uses the locally supplied order and adapts its opening guidance', async t => {
+  const order = [catalog.items[2].id, catalog.items[0].id, catalog.items[1].id];
+  const h = await setup({ briefing: { mode: 'personalized', depth: 'deep', minutes: 12, order } });
+  t.after(() => h.control.close());
+  h.control.act?.({ type: 'start_briefing' }); await turns();
+  const request = lastRequest(h);
+  assert.deepEqual(request.catalog?.storyIds, order);
+  assert.equal(confirm(h, request, 'stories', { storyCatalogId: request.catalog!.id, renderedStoryIds: order,
+    visibleStoryIds: [order[0]], fullyVisibleStoryIds: [order[0]], focusedStoryId: order[0] }), true);
+  await turns();
+  const instructions = h.socket.sent.filter(e => e.type === 'session.instructions.append').map(e => String(e.content)).join(' ');
+  assert.match(instructions, /deep/i);
+  assert.match(instructions, /12/);
+  assert.equal(latestView(h).spotlightStoryId, order[0]);
+});
+
+test('a greeting handed off from voice asks for clarification without acting on a previous story', async t => {
+  const h = await setup(); t.after(() => h.control.close());
+  h.control.selectStory(catalog.items[0].id); await turns();
+  h.events.length = 0; h.socket.sent.length = 0;
+  h.socket.user('Hey.'); await turns();
+  assert.equal(h.events.some(e => ['screen_request', 'story', 'display'].includes(e.type)), false);
+  assert.equal(h.requests.length, 0);
+  assert.ok(h.socket.sent.some(e => e.type === 'session.commentary.append' && /what would you like/i.test(String(e.content))));
+});
+
+test('a changed edition ignores stale personal ordering without dropping or adding headlines', async t => {
+  const order = [catalog.items[2].id, 'stale-item', catalog.items[0].id];
+  const h = await setup({ briefing: { mode: 'personalized', depth: 'quick', minutes: 1, order } });
+  t.after(() => h.control.close());
+  await highlightFirst(h);
+  assert.deepEqual(lastRequest(h).catalog?.storyIds, catalog.items.map(item => item.id));
 });

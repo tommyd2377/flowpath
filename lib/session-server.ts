@@ -7,6 +7,8 @@ import { VOICE_INSTRUCTIONS, type VoiceControl, type VoiceControlOptions } from 
 import { ExplorationActionSchema } from './visual-contracts';
 import { z } from 'zod';
 import { ScreenSubmissionSchema } from './screen-contracts';
+import { BriefingGuidanceSchema, type BriefingGuidance } from './briefing-guidance';
+import { INTERVIEW_INSTRUCTIONS } from './briefing-interview';
 
 type Session = {
   id: string;
@@ -116,12 +118,19 @@ export function createSessionService(options: Options) {
     async ACTION(request: Request) {
       if (!localRequest(request, true)) return json({ error: 'Only same-origin local requests are allowed.' }, 403);
       const session = active;
-      if (!session || session.ended || session.id !== request.headers.get('x-voice-session') || !session.control?.act) return json({ error: 'The voice conversation is not active.' }, 409);
+      if (!session || session.ended || session.id !== request.headers.get('x-voice-session') || !session.control) return json({ error: 'The voice conversation is not active.' }, 409);
       if (!request.headers.get('content-type')?.startsWith('application/json')) return json({ error: 'Send the exploration request as JSON.' }, 400);
       try {
         const body = await request.text();
         if (body.length > 4096) return json({ error: 'The exploration request is too large.' }, 413);
-        const parsed = z.object({ action: ExplorationActionSchema, headlineId: z.string().min(8).max(64).optional() }).strict().safeParse(JSON.parse(body));
+        const input: unknown = JSON.parse(body);
+        const interview = z.object({ action: z.object({ type: z.enum(['start_interview', 'finish_interview']) }).strict() }).strict().safeParse(input);
+        if (interview.success && session.control.interview) {
+          if (active !== session || session.ended || request.signal.aborted) return json({ error: 'The voice conversation has ended.' }, 409);
+          return json({ ok: true, revision: session.control.interview(interview.data.action.type) }, 202);
+        }
+        if (!session.control.act) return json({ error: 'The exploration request is invalid.' }, 400);
+        const parsed = z.object({ action: ExplorationActionSchema, headlineId: z.string().min(8).max(64).optional() }).strict().safeParse(input);
         if (!parsed.success) return json({ error: 'The exploration request is invalid.' }, 400);
         if (active !== session || session.ended || request.signal.aborted) return json({ error: 'The voice conversation has ended.' }, 409);
         return json({ ok: true, revision: session.control.act(parsed.data.action, parsed.data.headlineId) }, 202);
@@ -152,7 +161,17 @@ export function createSessionService(options: Options) {
       if (!isNewsVoice(voice)) return json({ error: 'Choose an available voice.' }, 400);
       const installationId = request.headers.get('x-voice-installation');
       const singleCard = request.headers.get('x-news-mode') === 'single_card';
-      const diagnostics = singleCard && request.headers.get('x-news-diagnostics') === 'true';
+      let briefing: BriefingGuidance | undefined;
+      const rawBriefing = request.headers.get('x-news-briefing');
+      if (rawBriefing) {
+        if (!singleCard || rawBriefing.length > 4096) return json({ error: 'Invalid briefing preferences.' }, 400);
+        try {
+          const parsed = BriefingGuidanceSchema.safeParse(JSON.parse(rawBriefing));
+          if (!parsed.success) return json({ error: 'Invalid briefing preferences.' }, 400);
+          briefing = parsed.data;
+        } catch { return json({ error: 'Invalid briefing preferences.' }, 400); }
+      }
+      const diagnostics = singleCard && briefing?.mode !== 'interview' && request.headers.get('x-news-diagnostics') === 'true';
       if (controlFactory && !validId(installationId)) return json({ error: 'Missing or invalid local installation.' }, 400);
       let offer: string | null;
       try { offer = await readOffer(request); }
@@ -171,7 +190,7 @@ export function createSessionService(options: Options) {
       try {
         const response = await requestOpenAI('https://api.openai.com/v1/live/sessions', {
           method: 'POST', headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
-          body: JSON.stringify({ session: liveSessionConfig([], voice, singleCard), transport: { type: 'webrtc', sdp: offer } }),
+          body: JSON.stringify({ session: { ...liveSessionConfig([], voice, singleCard), ...(briefing?.mode === 'interview' ? { instructions: INTERVIEW_INSTRUCTIONS } : {}) }, transport: { type: 'webrtc', sdp: offer } }),
           redirect: 'error', signal: AbortSignal.timeout(15_000),
         });
         if (!response.ok) {
@@ -206,7 +225,7 @@ export function createSessionService(options: Options) {
             installationId: session.installationId,
             onFatal: () => { session.ended = true; void hangup(session); },
             idleTimeoutMs: IDLE_SECONDS * 1000,
-            singleCard, diagnostics,
+            singleCard, diagnostics, briefing,
           });
           await session.control.ready;
           if (session.ended || request.signal.aborted) {

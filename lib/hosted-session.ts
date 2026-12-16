@@ -4,6 +4,7 @@ import { z } from 'zod';
 import type { createSessionService } from './session-server';
 import type { GenerationCacheRepository } from './atlas/server/generation-cache';
 import { SESSION_SECONDS } from './session-config';
+import { BriefingGuidanceSchema } from './briefing-guidance';
 
 export const HOSTED_CONNECTION_MS = SESSION_SECONDS * 1000;
 const Frame = z.object({
@@ -15,8 +16,9 @@ const Frame = z.object({
   captions: z.boolean().optional(),
   newsMode: z.literal('single_card').optional(),
   diagnostics: z.boolean().optional(),
+  briefing: BriefingGuidanceSchema.optional(),
   body: z.string().max(32_768).optional(),
-}).strict();
+}).strict().refine(frame => !frame.briefing || (frame.operation === 'POST' && frame.newsMode === 'single_card'));
 const Cancel = z.object({ cancel: z.string().uuid() }).strict();
 type Service = ReturnType<typeof createSessionService>;
 type LeaseRepository = Pick<GenerationCacheRepository, 'acquireLease' | 'releaseLease'>;
@@ -104,7 +106,8 @@ export function serveHostedSession(socket: WebSocket, options: {
         ...(operation === 'POST' && frame.voice ? { 'x-news-voice': frame.voice } : {}),
         ...(operation === 'POST' && frame.captions ? { 'x-news-captions': 'true' } : {}),
         ...(operation === 'POST' && frame.newsMode === 'single_card' ? { 'x-news-mode': 'single_card' } : {}),
-        ...(operation === 'POST' && frame.newsMode === 'single_card' && frame.diagnostics ? { 'x-news-diagnostics': 'true' } : {}),
+        ...(operation === 'POST' && frame.newsMode === 'single_card' && frame.briefing?.mode !== 'interview' && frame.diagnostics ? { 'x-news-diagnostics': 'true' } : {}),
+        ...(operation === 'POST' && frame.newsMode === 'single_card' && frame.briefing ? { 'x-news-briefing': JSON.stringify(frame.briefing) } : {}),
         'content-type': operation === 'POST' ? 'application/sdp' : 'application/json',
       };
       const response = await service[operation](new Request(`${origin}/api/session`, {

@@ -1,14 +1,22 @@
 import type { ScrollArgs } from './screen-contracts';
 
-type Navigation = { name: 'show_stories' | 'choose_story'; args: Record<string, never> } | { name: 'scroll_page'; args: ScrollArgs };
+type Navigation = { name: 'show_stories'; args: Record<string, never> } | { name: 'choose_story'; args: { number?: number } } | { name: 'scroll_page'; args: ScrollArgs };
 
 // Only unambiguous, standalone imperatives get the fast path. Questions about a
 // past action, negations and requests with a second task need the full context.
 export function iphoneNavigation(transcript: string): Navigation | undefined {
   if (transcript.length > 240) return;
   const words = transcript.toLowerCase().replace(/[.,!?…]/g, ' ').replace(/\s+/g, ' ').trim()
-    .replace(/^(?:(?:okay|ok|all right|alright|yeah|yes|hey|please|um|uh|can you|could you|would you) )+/, '')
+    .replace(/^(?:(?:okay|ok|all right|alright|yeah|yes|please|just|um|uh|can you|could you|would you|no i said|i said) )+/, '')
     .replace(/ please$/, '');
+  const numberMatch = /^(?:open(?: up)?|go to|take me to|show(?: me)?) (?:the )?(?:(?:story|article|number) )?(#?[a-z0-9]+)(?: (?:story|article))?$/.exec(words);
+  if (numberMatch) {
+    const names = ['one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve', 'thirteen', 'fourteen', 'fifteen', 'sixteen', 'seventeen', 'eighteen', 'nineteen', 'twenty'];
+    const ordinals = ['first', 'second', 'third', 'fourth', 'fifth', 'sixth', 'seventh', 'eighth', 'ninth', 'tenth', 'eleventh', 'twelfth', 'thirteenth', 'fourteenth', 'fifteenth', 'sixteenth', 'seventeenth', 'eighteenth', 'nineteenth', 'twentieth'];
+    const token = numberMatch[1].replace(/^#/, '');
+    const number = /^\d{1,2}$/.test(token) ? Number(token) : Math.max(names.indexOf(token), ordinals.indexOf(token)) + 1;
+    if (number >= 1 && number <= 20) return { name: 'choose_story', args: { number } };
+  }
   if (/^open(?: up)? (?:it|this|that|this one|that one|the story|the article|this story|that story|this article|that article)$/.test(words)) {
     return { name: 'choose_story', args: {} };
   }
