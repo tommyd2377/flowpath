@@ -15,6 +15,38 @@ import { createPossibilityWalkthrough } from './possibility-walkthrough';
 
 type Options = VoiceControlOptions & { exploration: ExplorationBackend; socketFactory?: (url: string, key: string) => WebSocket; fetch?: typeof fetch; readyTimeoutMs?: number };
 
+// Only an explicit request for a series needs a fresh, extended comparison.
+// A request to read, scroll or explain the existing figures stays on screen.
+function annualComparison(text: string) {
+  const words = text.toLowerCase().replace(/’/g, "'");
+  return /\b(?:decade|(?:each|every|per) year|year[- ]by[- ]year|(?:past|last) (?:ten|10) years|(?:19|20)\d\d\s*(?:through|to|[-–])\s*(?:19|20)\d\d)\b/.test(words)
+    && /\b(?:compare|comparison|look up|find|check|search|how much|how many|give me|show me|what (?:was|were|is|are)|all (?:the )?(?:\w+ ){0,3}(?:budgets|figures|numbers|totals))\b/.test(words)
+    && /\b(?:budgets?|spending|costs?|totals?|numbers?|figures?|prices?|rates?|amounts?|values?|revenues?|how much|how many)\b/.test(words)
+    && !/\b(?:don't|do not|never|without|no search|already|read aloud|on (?:the )?screen)\b/.test(words);
+}
+
+// Keep the dated values on screen even if the spoken answer is very short.
+// A classification number alone isn't a figure for a year.
+function annualCard(research: ResearchDisplay, request: string): ResearchDisplay {
+  const rows = research.findings.flatMap(finding => {
+    const year = /(?:^|\b|FY\s*)((?:19|20)\d{2})\b/i.exec(finding.text);
+    const value = finding.text.replace(/\b(?:function|category|code)\s*#?\s*\d+\b/gi, '').replace(/(?<![$€£\d])(?:19|20)\d{2}\b/g, '');
+    return year && /\d/.test(value) && finding.sourceIds.length ? [{ year: Number(year[1]), finding }] : [];
+  }).sort((a, b) => a.year - b.year);
+  const range = /\b((?:19|20)\d{2})\s*(?:through|to|[-–])\s*((?:19|20)\d{2})\b/i.exec(request);
+  const end = range ? Number(range[2]) : new Date().getUTCFullYear();
+  const start = range ? Number(range[1]) : /\bthis decade\b/i.test(request) ? end - end % 10 : undefined;
+  const missing: number[] = [];
+  if (start !== undefined && end - start < 12) {
+    for (let y = start; y <= end; y++) if (!rows.some(row => row.year === y)) missing.push(y);
+  }
+  const gap = missing.length ? 'No comparable figure verified for ' + missing.join(', ') + '.'
+    : rows.length < research.findings.length || !rows.length ? 'Some requested figures could not be verified by year.' : undefined;
+  return { ...research, annual: true, findings: rows.map(row => row.finding),
+    status: gap && research.status === 'supported' ? 'partial' : research.status,
+    uncertainties: gap ? [gap, ...research.uncertainties].slice(0, 6) : research.uncertainties };
+}
+
 /** FlowPath's tools and content on the same GPT-Live core as every Studio publisher. */
 export function createRealtimeControl(options: Options): VoiceControl {
   if (options.singleCard && options.briefing?.mode === 'interview') return createInterviewControl(options);
@@ -54,20 +86,15 @@ export function createRealtimeControl(options: Options): VoiceControl {
   const screenRequests = new Map<string, (report: ScreenReport | null) => void>();
   const listeners = new Set<(event: VoiceStatus) => void>();
   let status: VoiceStatus = { type: 'research', busy: false, message: '', revision, catalogPending: false };
+  let searchStage: 'searching' | 'summarizing' | undefined;
   const emit = (event: VoiceStatus) => {
-    const next = event.type === 'research' ? { ...event, catalogPending: openingPending } : event;
+    const next = event.type === 'research' ? { ...event, catalogPending: openingPending,
+      ...(searchStage && live.busy ? { busy: true, stage: searchStage } : {}) } : event;
     if (next.type === 'research') status = next;
     for (const listener of listeners) listener(next);
   };
-  // Visual playback has a shorter lifetime than the focus used by "open it".
-  // Send no words to a phone with captions and diagnostics disabled.
-  let narrating = false;
-  let interruption = '';
-  const narrate = (storyId: string | null) => {
-    if (!options.singleCard || (storyId === null && !narrating)) return;
-    narrating = storyId !== null;
-    interruption = '';
-    emit({ type: 'narration', storyId, revision });
+  const narrate = (storyId: string) => {
+    if (options.singleCard) emit({ type: 'narration', storyId, revision });
   };
   const tools = options.singleCard ? SINGLE_CARD_TOOLS : VOICE_TOOLS;
   const trace = (event: string, fields: Record<string, string> = {}) => {
@@ -75,14 +102,14 @@ export function createRealtimeControl(options: Options): VoiceControl {
       emit({ type: 'diagnostic', fields: { source: 'server', event, revision: String(revision), ...fields } });
     }
   };
-  let freshSpeech = '', lastSpeechEnd = -1, reply = '';
+  let freshSpeech = '', question = '', lastSpeechEnd = -1, reply = '';
   let commandTimer: ReturnType<typeof setTimeout> | undefined;
   let turn = 0;
   function clearSpeech(reason?: string) {
     clearTimeout(commandTimer);
     const command = iphoneNavigation(freshSpeech);
     if (reason && command) trace('navigation skipped', { action: command.name, reason });
-    freshSpeech = ''; reply = ''; lastSpeechEnd = -1;
+    freshSpeech = ''; question = ''; reply = ''; lastSpeechEnd = -1;
   }
   function scheduleCommand() {
     clearTimeout(commandTimer);
@@ -307,7 +334,8 @@ export function createRealtimeControl(options: Options): VoiceControl {
     signal.throwIfAborted();
     if (scroll) {
       stopBriefing();
-      display = { ...display, spotlightStoryId: null, spotlightPathId: null };
+      const keepFocus = options.singleCard && display.view === 'stories';
+      display = { ...display, spotlightStoryId: keepFocus ? display.spotlightStoryId : null, spotlightPathId: null };
       emit({ type: 'display', display, revision });
     }
     const requestId = randomUUID();
@@ -401,6 +429,20 @@ export function createRealtimeControl(options: Options): VoiceControl {
     }
     return { shown: true, visibleStories: receipt.visibleStories };
   }
+  async function returnToStory(signal: AbortSignal) {
+    const id = story;
+    if (!id || display.headline?.id !== id) return { error: 'There is no previous article in this conversation. Ask which headline to open.' };
+    stopBriefing();
+    // Reuse the saved headline, sources and Answer, even if the current
+    // briefing has since changed. The phone switches faces on a section jump.
+    display = { ...display, view: 'exploration' };
+    const receipt = await requestScreen(signal, { direction: 'section', section: 'StoryOverview' });
+    if (story !== id || receipt.outcome !== 'ok' || !('screen' in receipt) || receipt.screen.view !== 'exploration'
+      || !receipt.screen.visibleSections.includes('StoryOverview')) {
+      return { error: 'The phone did not confirm the Story tab. Do not claim the article is visible.' };
+    }
+    return { shown: true, headline: display.headline };
+  }
   function updateDisplay(result: object) {
     const next = displayResult(display, result);
     // A research response can finish after the user has already asked a
@@ -481,11 +523,15 @@ export function createRealtimeControl(options: Options): VoiceControl {
               silent = started;
               return started ? { started: true } : { error: 'The current view has no saved possibility cards ready for a walkthrough.' };
             }
-            if (['show_stories', 'refresh_stories', 'scroll_page', 'navigate_path'].includes(name)) {
+            if (['show_stories', 'return_to_story', 'refresh_stories', 'scroll_page', 'navigate_path'].includes(name)) {
               const { continueDiscussion, ...navigation } = args as Record<string, unknown>;
               if (continueDiscussion !== undefined && typeof continueDiscussion !== 'boolean') return { error: 'continueDiscussion must be a boolean.' };
               silent = continueDiscussion !== true;
               args = navigation;
+            }
+            if (name === 'return_to_story') {
+              if (Object.keys(args).length) return { error: 'No story identifier is needed to return.' };
+              return returnToStory(signal);
             }
             if (name === 'get_screen') {
               if (Object.keys(args).length) return { error: 'No arguments are needed to read the screen.' };
@@ -666,7 +712,10 @@ export function createRealtimeControl(options: Options): VoiceControl {
       }
       const failed = 'error' in result || (options.singleCard && 'outcome' in result && result.outcome !== 'ok');
       return { data: result, silent: silent && !failed };
-    } finally { if (!closed) emit({ type: 'research', busy: pending > 0, message: '', revision }); }
+    } finally {
+      if (name === 'search_web' && searchStage && !signal.aborted && turnId === String(turn)) searchStage = 'summarizing';
+      if (!closed && !signal.aborted) emit({ type: 'research', busy: pending > 0, message: '', revision });
+    }
   }
   const live = createLiveRuntime({
     sessionId: options.callId, apiKey: options.apiKey,
@@ -681,20 +730,23 @@ export function createRealtimeControl(options: Options): VoiceControl {
     // Narrating the app-owned guide must not start a fresh backend job from
     // the same old user request. A new user transcript unlocks delegation.
     acceptDelegation: () => guidedRequestVersion === undefined || userTranscriptVersion > guidedRequestVersion,
-    onBusy: busy => { idle.observeBusy(busy || pending > 0 || openingPending); emit({ type: 'research', busy: busy || pending > 0, message: '', revision }); if (!busy) { walkthrough.tick(); offerWalkthrough(); } },
+    onBusy: busy => {
+      searchStage = undefined;
+      idle.observeBusy(busy || pending > 0 || openingPending);
+      emit({ type: 'research', busy: busy || pending > 0, message: '', revision });
+      if (!busy) { walkthrough.tick(); offerWalkthrough(); }
+    },
     onTranscript: fragment => {
       emit({ type: 'caption', fragment });
       if (options.singleCard && fragment.role === 'assistant' && freshSpeech) reply = (reply + fragment.delta).slice(0, 100);
       if (options.singleCard && fragment.role === 'user') {
-        if (narrating) {
-          // Nonverbal markers like "[breath]" can span several fragments.
-          interruption = (interruption + fragment.delta).slice(-240);
-          if (/[\p{L}\p{N}]/u.test(interruption.replace(/\[[^\]]*\]?/g, ''))) narrate(null);
-        }
         // A short acknowledgment can overlap the middle of a user's command.
         // A substantive reply or a long pause starts a different utterance.
         const acknowledgment = /^(?:m+[- ]?h*m*|uh[- ]?huh|ok(?:ay)?|yeah|sure|right)[.,!… ]*$/i.test(reply.trim());
-        if (fragment.start_ms - lastSpeechEnd > 1_500 || (reply.trim() && !acknowledgment)) clearSpeech('new utterance');
+        const pause = fragment.start_ms - lastSpeechEnd;
+        if (reply.trim() && !acknowledgment || pause > 5_000) clearSpeech('new utterance');
+        else if (pause > 1_500) freshSpeech = ''; // A pause may split a question, but separates navigation commands.
+        question = (question + fragment.delta).slice(-1200);
         reply = '';
         lastSpeechEnd = fragment.end_ms;
         if (freshSpeech.length <= 240) freshSpeech += fragment.delta;
@@ -710,7 +762,14 @@ export function createRealtimeControl(options: Options): VoiceControl {
       stopBriefing(true);
       const turnId = String(++turn);
       const greetingOnly = options.singleCard && /^\s*(hey|hi|hello)[.!?,…\s]*$/i.test(freshSpeech);
-      const command = options.singleCard ? iphoneNavigation(freshSpeech) : undefined;
+      let command = options.singleCard ? iphoneNavigation(freshSpeech) : undefined;
+      if (command?.name === 'browse' && display.view === 'exploration' && /\b(?:stories|articles|headlines|briefing|list)\b/i.test(freshSpeech)) {
+        command = { name: 'show_stories', args: {} };
+      }
+      if (command?.name === 'choose_story' && !display.spotlightStoryId && story && /\b(?:bring|pull) it up\b/i.test(freshSpeech)) {
+        command = { name: 'return_to_story', args: {} };
+      }
+      const series = options.singleCard && display.view === 'exploration' && story && annualComparison(question) ? question : undefined;
       clearSpeech();
       if (greetingOnly) {
         trace('speech incomplete', { turnId, reason: 'greeting only' });
@@ -727,10 +786,12 @@ export function createRealtimeControl(options: Options): VoiceControl {
       const stageCard = (fields: Partial<AnswerCard>) => {
         if (stagedRevision !== revision) stagedCard = undefined;
         stagedRevision = revision;
+        if (series && fields.research) fields.research = annualCard(fields.research, series);
         stagedCard = { insight: null, research: null, ...stagedCard, ...fields };
       };
       const runTool = async (name: string, args: string, task: AbortSignal) => {
         trace('action requested', { turnId, tool: name });
+        if (options.singleCard && name === 'search_web') searchStage = 'searching';
         const began = Date.now();
         try {
           const response = await execute(name, args, task, turnId, stageCard, focusedAtStart, followUpResearch);
@@ -741,6 +802,7 @@ export function createRealtimeControl(options: Options): VoiceControl {
             ...('error' in response.data ? { reason: name === 'show_analysis' && 'reason' in response.data
               ? String(response.data.reason) : name === 'show_stories' ? 'briefing unconfirmed' : 'request rejected by tool' } : {}),
             result: 'error' in response.data ? 'failed' : 'outcome' in response.data ? String(response.data.outcome) : 'ok' });
+          if (series && name === 'search_web' && stagedCard?.research) return { ...response, data: stagedCard.research };
           return options.singleCard ? { ...response, data: reportingOnly(response.data) } : response;
         } catch (error) {
           trace('action result', { turnId, tool: name, result: task.aborted ? 'cancelled' : 'failed',
@@ -750,6 +812,10 @@ export function createRealtimeControl(options: Options): VoiceControl {
       };
       if (command) {
         trace('direct navigation', { turnId, ...screenFields(currentContext().currentScreen?.screen) });
+        if (command.name === 'browse') {
+          if (display.view === 'stories') showBriefing();
+          return { text: '', silent: true };
+        }
         if (command.name === 'choose_story') {
           if (++toolCalls > 64) throw new Error('This conversation has reached its tool limit.');
           const number = command.args.number;
@@ -772,6 +838,7 @@ export function createRealtimeControl(options: Options): VoiceControl {
         }
         const result = await runTool(command.name, JSON.stringify(command.args), signal);
         if (result.silent) return { text: '', silent: true };
+        if (command.name === 'return_to_story' && !story) return { text: 'Which headline should I open?' };
         if (result.data && 'outcome' in result.data && result.data.outcome === 'boundary') {
           return { text: 'That is the edge of the page.' };
         }
@@ -783,7 +850,12 @@ export function createRealtimeControl(options: Options): VoiceControl {
       trace('assistant context', { turnId, ...screenFields(context.currentScreen?.screen),
         screenAge: observedScreen ? String(Date.now() - observedScreen.at) : 'unknown' });
       const answer = await runLiveBackend({ apiKey: options.apiKey, fetch: options.fetch, signal,
-        instructions: options.singleCard ? SINGLE_CARD_INSTRUCTIONS + (pacing ? " " + pacing : "") : VOICE_INSTRUCTIONS, context: { ...context, ...conversation }, tools,
+        // Keep all cited years in the Answer panel. A spoken condensation of
+        // the findings must not replace the underlying series on the phone.
+        ...(series ? { requireTool: 'search_web', maxToolRounds: 1 } : {}),
+        instructions: options.singleCard ? SINGLE_CARD_INSTRUCTIONS + (pacing ? " " + pacing : "")
+          + (series ? ' Search for all the requested years in one query. The cited findings will be displayed directly. Briefly explain the trend and any gaps.' : '')
+          : VOICE_INSTRUCTIONS, context: { ...context, ...conversation }, tools,
         onUsage: usage => emit({ type: 'backend_usage', usage }), execute: runTool });
       if (options.singleCard && stagedCard && !signal.aborted && !closed && stagedRevision === revision &&
           story && display.view === 'exploration' && display.headline?.id === story) {

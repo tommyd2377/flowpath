@@ -6,7 +6,7 @@ The independent FlowPath news app owns its local `lib/gpt-live/{protocol,backend
 
 The iPhone can start an isolated voice interview in single-card mode. OpenAI processes audio and text. The server keeps the conversation in memory and requests a structured profile. Interview sessions run without diagnostics, story tools or database profile writes. With `autoSave: true`, the listener agrees to finish by voice or taps **Finish interview**. The phone saves the completed profile locally and confirms success. Older clients still review the draft and tap **Save**. A new utterance cancels pending manual completion.
 
-On the briefing list, `narration` identifies which story the assistant is discussing or clears the visual cue when the listener speaks. The iPhone expands that story only during playback. The independent selection in `spotlightStoryId` still lets the user say “open it” after playback ends.
+On the briefing list, `narration` identifies the story the assistant is discussing. Playback starts the iPhone highlight. It persists across pauses and questions until the subject changes, the listener browses independently or the call ends. The phone reports visible focus for “open it” only while the story is expanded.
 
 For later briefings, the phone keeps the lead three stories and ranks the rest locally using words from the reader’s interests, region, background and learning goals. Only ordered public story IDs, available minutes and desired depth accompany a personalized voice session. A changed edition uses its original order until the phone can rank it again. The time preference guides pacing within the existing session limit. Spoken overrides apply to the conversation.
 
@@ -57,6 +57,10 @@ Studio's daily voice allowance now bounds session starts/openings and delegated 
 The native client opts in with `newsMode: "single_card"` on the session POST frame. Older clients keep the existing tools. In this mode the app shows one follow-up card for comparisons, scenarios or research. It keeps the story and evidence available. The initial research pipeline can still build a map internally. The native analyst receives the reporting without the map controls or walkthrough.
 
 The server routes clear standalone commands directly, including return, scroll and opening the highlighted story. With no Live handoff, a complete command can run after 650 ms without more words and with microphone activity quiet. Short acknowledgments between user fragments preserve the request. A late handoff for the same speech is ignored. Questions, negations and compound requests require the analyst.
+
+“Back to the main story” uses `return_to_story` to show the saved article and requires a receipt with the Story overview visible. “All stories” uses `show_stories`. Both keep the existing edition and follow-up answer.
+
+During a follow-up search, the research event carries a stage of `searching` and then `summarizing`. An explicit year-by-year comparison on an article uses one search round. The Answer panel keeps up to twelve cited findings, flags gaps and shares the same rows with the spoken summary. The search budget and retry limits are unchanged.
 
 Opening the highlighted story requires a matching visible focus in a recent phone observation and a known story. An ambiguous request prompts for clarification. A follow-up analysis can open the same highlight and carry its search sources into one card. The server checks focus again after research so that moving away cancels the automatic opening.
 

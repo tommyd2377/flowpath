@@ -77,6 +77,17 @@ test("follow-up research uses one bounded search and returns cited data without 
   assert.match(call.request.input[0].content, /conditional/);
 });
 
+test("a complete decade of cited findings survives validation in a single search", async t => {
+  const h = harness(t);
+  const rows = Array.from({ length: 10 }, (_, i) => ({ text: (2010 + i) + " — " + (i + 1) + " million", sourceUrls: [SOURCE] }));
+  h.adapter.operation = async () => response({ output_parsed: { ...response().output_parsed as object, findings: rows } });
+  const answer = await h.research.search({ installationId: h.installationId, question: "Annual totals for 2010 through 2019", context: CONTEXT });
+  assert.deepEqual(answer.findings.map(item => item.text), rows.map(item => item.text));
+  assert.ok(answer.findings.every(item => item.sourceIds[0] === answer.sources[0].id));
+  assert.equal(h.adapter.calls.length, 1);
+  assert.equal(h.adapter.calls[0].request.max_tool_calls, 1);
+});
+
 test("legacy model settings cannot override Luna Fast research", async t => {
   const h = harness(t);
   const research = createFollowupResearchService({

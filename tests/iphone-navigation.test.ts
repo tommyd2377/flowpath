@@ -2,6 +2,22 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { iphoneNavigation } from '../lib/iphone-navigation';
 
+test('distinguishes the main article, the list and independent reading', () => {
+  for (const phrase of ['Okay. Please go back to the main story', 'No, I meant return to the article',
+    'Go back to the story we were just reading', 'Take me back to the original article', 'Please put it back on my screen']) {
+    assert.deepEqual(iphoneNavigation(phrase), { name: 'return_to_story', args: {} }, phrase);
+  }
+  for (const phrase of ['Let me read some other stories', 'Just let me read on my own before I pick one', 'Let me browse', 'I want to read the headlines by myself']) {
+    assert.deepEqual(iphoneNavigation(phrase), { name: 'browse', args: {} }, phrase);
+  }
+  assert.deepEqual(iphoneNavigation('Please bring it up'), { name: 'choose_story', args: {} });
+  assert.deepEqual(iphoneNavigation('Wait, scroll back up a little'), { name: 'scroll_page', args: { direction: 'up' } });
+  assert.deepEqual(iphoneNavigation('Scroll back up to the top'), { name: 'scroll_page', args: { direction: 'top' } });
+  for (const phrase of ['Do not go back to the story', 'Did you go back to the story?', 'Go back to the story and summarize it', 'Let me read you a quote', 'Why did you say "let me read"?']) {
+    assert.equal(iphoneNavigation(phrase), undefined, phrase);
+  }
+});
+
 test('spoken fillers and a separate preceding sentence permit a clear return command', () => {
   for (const phrase of [
     "[breath] You know let's go back to all the stories",

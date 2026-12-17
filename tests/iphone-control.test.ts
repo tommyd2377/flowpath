@@ -282,6 +282,99 @@ test('the single analysis card keeps sources from its own follow-up search', asy
   assert.equal(cards.length, 1, 'research and synthesis appear together once');
 });
 
+test('main story returns from the Answer tab or the list without discarding the answer or fetching news', async t => {
+  const insight = { title: 'More detail', summary: 'Earlier answer.', points: [], assumptions: [], signals: [] };
+  let catalogCalls = 0;
+  const h = await setup({ output: [liveTool('show_analysis', insight)],
+    overrides: { listStories: async () => { catalogCalls++; return catalog; } } });
+  t.after(() => h.control.close());
+  h.control.selectStory(catalog.items[1].id); await turns();
+  h.socket.user('Tell me more'); await turns();
+  confirm(h, lastRequest(h), 'exploration'); await turns();
+  const count = h.requests.length;
+  h.socket.sent.length = 0;
+  for (const [index, phrase] of ['Return to the main story', 'Go back to all the headlines', 'No, I meant go back to the article',
+    'Let me read some other stories', 'Could you bring it up please?'].entries()) {
+    h.socket.user(phrase, 'return-' + index); await turns();
+    const req = lastRequest(h);
+    assert.equal(latestView(h).view, index % 2 ? 'stories' : 'exploration');
+    assert.deepEqual(req.scroll, index % 2 ? undefined : { direction: 'section', section: 'StoryOverview' });
+    assert.equal(confirm(h, req, latestView(h).view!), true);
+    await turns();
+    assert.equal(latestView(h).headline?.id, catalog.items[1].id);
+    assert.deepEqual(latestView(h).insight, insight);
+  }
+  assert.equal(catalogCalls, 0);
+  assert.equal(h.requests.length, count);
+  assert.equal(h.socket.sent.some(e => e.type === 'session.commentary.append'), false);
+  assert.equal(h.events.filter(e => e.type === 'story').length, 1);
+});
+
+test('an Answer receipt cannot confirm a return to Story, and a missing story never selects an arbitrary article', async t => {
+  const h = await setup();
+  t.after(() => h.control.close());
+  h.socket.user('Go back to the main story', 'empty'); await turns();
+  assert.equal(h.events.some(e => e.type === 'story' || e.type === 'screen_request'), false);
+  h.control.selectStory(catalog.items[1].id); await turns();
+  h.socket.sent.length = 0;
+  h.socket.user('Go back to the main story', 'wrong-face'); await turns();
+  confirm(h, lastRequest(h), 'exploration', { visibleSections: ['ConversationInsight'] }); await turns();
+  assert.ok(h.socket.sent.some(e => e.type === 'session.commentary.append' && /confirm/i.test(String(e.content))));
+});
+
+test('a wider annual comparison uses one search and delivers all cited years instead of the earlier two-year summary', async t => {
+  const source = { id: 's01', title: 'Annual series', url: 'https://example.com/report', domain: 'example.com' };
+  const question = 'Compare the annual city budgets for 2010 through 2019';
+  const findings = Array.from({ length: 10 }, (_, i) => ({ text: (2010 + i) + ' — ' + (400 + i) + ' million dollars', sourceIds: ['s01'] }));
+  let calls = 0;
+  const h = await setup({ output: [liveTool('search_web', { question })],
+    overrides: { search: async (_installation, query, _signal, id) => {
+      calls++;
+      assert.equal(query, question);
+      assert.equal(id, catalog.items[0].id);
+      return { kind: 'web_research', status: 'supported', question, researchedAt: new Date().toISOString(),
+        findings, implications: [], uncertainties: [], sources: [source] };
+    } } });
+  t.after(() => h.control.close());
+  h.control.selectStory(catalog.items[0].id); await turns();
+  h.socket.user(question); await turns();
+  confirm(h, lastRequest(h), 'exploration'); await turns();
+  assert.deepEqual(h.requests[0].tool_choice, { type: 'function', name: 'search_web' });
+  assert.deepEqual(h.requests[1].tools, []);
+  assert.equal(calls, 1);
+  assert.deepEqual(latestView(h).research?.findings, findings);
+  assert.equal(latestView(h).research?.annual, true);
+  assert.deepEqual(latestView(h).research?.uncertainties, []);
+  assert.equal(latestView(h).insight, null);
+  const stages = h.events.filter(e => e.type === 'research');
+  assert.ok(stages.some(e => e.busy && e.stage === 'searching'));
+  assert.ok(stages.some(e => e.busy && e.stage === 'summarizing'));
+  assert.equal(stages.at(-1)?.stage, undefined);
+});
+
+test('a pause in a wider request keeps the comparison, excludes code-only rows and names gaps in speech and on screen', async t => {
+  const question = 'City budget totals by year';
+  const h = await setup({ output: [liveTool('search_web', { question })],
+    overrides: { search: async () => ({
+      kind: 'web_research', status: 'supported', question, researchedAt: new Date().toISOString(),
+      findings: ['FY2020 — Function 050', 'FY2021 — $40 million', 'FY2022 — $51 million'].map(text => ({ text, sourceIds: ['s01'] })),
+      implications: [], uncertainties: [], sources: [{ id: 's01', title: 'Report', url: 'https://example.com/doc', domain: 'example.com' }],
+    }) } });
+  t.after(() => h.control.close());
+  h.control.selectStory(catalog.items[0].id); await turns();
+  h.socket.frame({ type: 'session.input_transcript.delta', delta: 'Compare the city budgets ', start_ms: 0, end_ms: 150 });
+  h.socket.frame({ type: 'session.input_transcript.delta', delta: 'for 2020 through 2023', start_ms: 2100, end_ms: 2500 });
+  h.socket.frame({ type: 'session.delegation.created', offset_ms: 2500, delegation: { id: 'range', target: 'client' } });
+  await turns();
+  confirm(h, lastRequest(h), 'exploration'); await turns();
+  assert.deepEqual(h.requests[0].tool_choice, { type: 'function', name: 'search_web' });
+  const card = latestView(h).research;
+  assert.equal(card?.status, 'partial');
+  assert.deepEqual(card?.findings.map(row => row.text), ['FY2021 — $40 million', 'FY2022 — $51 million']);
+  assert.match(card!.uncertainties[0], /2020, 2023/);
+  assert.match(JSON.stringify(h.requests[1].input), /2020, 2023/);
+});
+
 test('a search-only answer appears once and a cancelled search cannot replace the briefing', async t => {
   const question = 'What changed recently?';
   for (const cancel of [false, true]) {
@@ -295,8 +388,10 @@ test('a search-only answer appears once and a cancelled search cannot replace th
     h.socket.user(question); await turns();
     confirm(h, lastRequest(h), 'exploration'); await turns();
     assert.equal(h.requests.length, 1);
+    assert.equal(h.events.filter(e => e.type === 'research').at(-1)?.stage, 'searching');
     if (cancel) h.control.act?.({ type: 'show_stories' });
     finish(result); await turns();
+    assert.equal(h.events.filter(e => e.type === 'research').at(-1)?.stage, undefined);
     assert.equal(latestView(h).view, cancel ? 'stories' : 'exploration');
     assert.equal(h.events.filter(e => e.type === 'display' && e.display.research).length, cancel ? 0 : 1);
     assert.deepEqual(latestView(h).research, cancel ? null : result);
@@ -386,7 +481,19 @@ async function highlightFirst(h: Harness) {
   return { request, focus };
 }
 
-test('narration follows the speaker without changing what "open it" means', async t => {
+test('a voice scroll does not change the subject of the briefing', async t => {
+  const h = await setup(); t.after(() => h.control.close());
+  const { focus } = await highlightFirst(h);
+  h.socket.user('Please scroll back up.'); await turns();
+  const request = lastRequest(h);
+  assert.equal(request.scroll?.direction, 'up');
+  assert.equal(confirm(h, request, 'stories', focus), true);
+  await turns();
+  assert.equal(latestView(h).spotlightStoryId, focus.focusedStoryId);
+});
+
+test('ordinary questions preserve the highlight until a standalone request to browse', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
   const h = await setup({ diagnostics: false });
   t.after(() => h.control.close());
   const { focus } = await highlightFirst(h);
@@ -397,11 +504,17 @@ test('narration follows the speaker without changing what "open it" means', asyn
     h.socket.frame({ type: 'session.input_transcript.delta', delta, start_ms: 0, end_ms: 30 });
   }
   assert.deepEqual(cues(), [focus.focusedStoryId]);
-  for (const delta of ['Let me', ' read']) {
-    h.socket.frame({ type: 'session.input_transcript.delta', delta, start_ms: 30, end_ms: 90 });
-  }
-  assert.deepEqual(cues(), [focus.focusedStoryId, null]);
+  h.socket.frame({ type: 'session.input_transcript.delta', delta: 'And why?', start_ms: 30, end_ms: 90 });
+  h.control.observeAudio?.({ inputActive: false, outputActive: false });
+  t.mock.timers.tick(3000); await turns();
   assert.equal(latestView(h).spotlightStoryId, focus.focusedStoryId);
+  for (const delta of ['Let me', ' read', ' some other stories']) {
+    h.socket.frame({ type: 'session.input_transcript.delta', delta, start_ms: 3000, end_ms: 3100 });
+  }
+  assert.deepEqual(cues(), [focus.focusedStoryId]);
+  t.mock.timers.tick(700); await turns();
+  assert.equal(latestView(h).spotlightStoryId, null);
+  assert.equal(h.requests.length, 0);
 });
 
 test('a spoken open command needs no delegation, opens the visible highlight once and waits for the phone', async t => {

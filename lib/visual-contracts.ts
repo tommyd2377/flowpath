@@ -17,7 +17,7 @@ export type ExplorationAction = z.infer<typeof ExplorationActionSchema>;
 
 export const InsightSchema = z.object({
   title: z.string().min(1).max(120), summary: z.string().min(1).max(900),
-  points: z.array(z.string().min(1).max(320)).max(6),
+  points: z.array(z.string().min(1).max(320)).max(12),
   assumptions: z.array(z.string().min(1).max(320)).max(5),
   signals: z.array(z.string().min(1).max(320)).max(5),
 }).strict();
@@ -40,8 +40,9 @@ export type ExplorationData = z.infer<typeof ExplorationDataSchema>;
 
 export const ResearchDisplaySchema = z.object({
   kind: z.literal('web_research'), status: z.enum(['supported', 'partial', 'unavailable']),
+  annual: z.literal(true).optional(),
   question: z.string(), researchedAt: z.string(),
-  findings: z.array(z.object({ text: z.string(), sourceIds: z.array(z.string()) })).max(6),
+  findings: z.array(z.object({ text: z.string(), sourceIds: z.array(z.string()) })).max(12),
   implications: z.array(z.string()).max(4), uncertainties: z.array(z.string()).max(6),
   sources: z.array(SourceSchema).max(16),
 });
