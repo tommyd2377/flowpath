@@ -386,6 +386,24 @@ async function highlightFirst(h: Harness) {
   return { request, focus };
 }
 
+test('narration follows the speaker without changing what "open it" means', async t => {
+  const h = await setup({ diagnostics: false });
+  t.after(() => h.control.close());
+  const { focus } = await highlightFirst(h);
+  const cues = () => h.events.filter(e => e.type === 'narration').map(e => e.storyId);
+  assert.deepEqual(cues(), [focus.focusedStoryId]);
+  h.control.observeAudio?.({ inputActive: true, outputActive: true });
+  for (const delta of ['[breath]', '[bre', 'ath]']) {
+    h.socket.frame({ type: 'session.input_transcript.delta', delta, start_ms: 0, end_ms: 30 });
+  }
+  assert.deepEqual(cues(), [focus.focusedStoryId]);
+  for (const delta of ['Let me', ' read']) {
+    h.socket.frame({ type: 'session.input_transcript.delta', delta, start_ms: 30, end_ms: 90 });
+  }
+  assert.deepEqual(cues(), [focus.focusedStoryId, null]);
+  assert.equal(latestView(h).spotlightStoryId, focus.focusedStoryId);
+});
+
 test('a spoken open command needs no delegation, opens the visible highlight once and waits for the phone', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const h = await setup(); t.after(() => h.control.close());

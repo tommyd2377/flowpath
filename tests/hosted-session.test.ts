@@ -25,6 +25,7 @@ test('hosted iPhone mode and diagnostics are forwarded only when explicitly sele
   for (const [newsMode, diagnostics, briefing] of [
     [undefined, true, undefined], ['single_card', false, undefined], ['single_card', true, undefined],
     ['single_card', true, { mode: 'interview' }],
+    ['single_card', true, { mode: 'interview', autoSave: true }],
     ['single_card', true, { mode: 'personalized', depth: 'quick', minutes: 2, order: ['one', 'two'] }],
   ] as const) {
     class FakeSocket extends EventEmitter {

@@ -4,7 +4,9 @@ The independent FlowPath news app owns its local `lib/gpt-live/{protocol,backend
 
 ## Optional iPhone briefing setup
 
-The iPhone can start an isolated voice interview in single-card mode. The server processes the conversation in memory and requests a structured draft for review. No interview diagnostics, story tools or database profile writes run in this mode. A new utterance cancels a pending manual review. Only tapping Save writes a profile to the phone, where it can be edited or deleted. The interview uses OpenAI for audio and text processing.
+The iPhone can start an isolated voice interview in single-card mode. OpenAI processes audio and text. The server keeps the conversation in memory and requests a structured profile. Interview sessions run without diagnostics, story tools or database profile writes. With `autoSave: true`, the listener agrees to finish by voice or taps **Finish interview**. The phone saves the completed profile locally and confirms success. Older clients still review the draft and tap **Save**. A new utterance cancels pending manual completion.
+
+On the briefing list, `narration` identifies which story the assistant is discussing or clears the visual cue when the listener speaks. The iPhone expands that story only during playback. The independent selection in `spotlightStoryId` still lets the user say “open it” after playback ends.
 
 For later briefings, the phone keeps the lead three stories and ranks the rest locally using words from the reader’s interests, region, background and learning goals. Only ordered public story IDs, available minutes and desired depth accompany a personalized voice session. A changed edition uses its original order until the phone can rank it again. The time preference guides pacing within the existing session limit. Spoken overrides apply to the conversation.
 

@@ -171,12 +171,24 @@ test('interview settings and actions reach only the interview control', async ()
   assert.deepEqual(configured?.briefing, { mode: 'interview' });
   assert.equal(configured?.diagnostics, false);
   assert.match(providerInstructions, /interviewer/i);
+  assert.match(providerInstructions, /shown for their review/i);
   const action = (body: object) => request('POST', { contentType: 'application/json', body: JSON.stringify(body) });
   assert.equal((await service.ACTION(action({ action: { type: 'start_interview' } }))).status, 202);
   assert.equal((await service.ACTION(action({ action: { type: 'finish_interview' } }))).status, 202);
   assert.equal((await service.ACTION(action({ action: { type: 'finish_interview', extra: true } }))).status, 400);
   assert.equal((await service.ACTION(action({ action: { type: 'show_stories' } }))).status, 400);
   assert.deepEqual(actions, ['start_interview', 'finish_interview']);
+  await service.DELETE(request('DELETE'));
+  const automatic = request('POST');
+  for (const header of ['x-voice-installation', 'x-news-mode', 'x-news-diagnostics']) {
+    automatic.headers.set(header, offer.headers.get(header)!);
+  }
+  automatic.headers.set('x-news-briefing', JSON.stringify({ mode: 'interview', autoSave: true }));
+  assert.equal((await service.POST(automatic)).status, 200);
+  assert.deepEqual(configured?.briefing, { mode: 'interview', autoSave: true });
+  assert.equal(configured?.diagnostics, false);
+  assert.match(providerInstructions, /finish and save/i);
+  assert.doesNotMatch(providerInstructions, /shown for their review/i);
   await service.DELETE(request('DELETE'));
 });
 

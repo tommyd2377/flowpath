@@ -103,6 +103,7 @@ export type ExplorationBackend = {
 };
 
 export type VoiceStatus =
+  | { type: 'narration'; storyId: string | null; revision: number }
   | { type: 'briefing_draft'; profile: import('./briefing-interview').InterviewProfile }
   | { type: 'caption'; fragment: LiveTranscript }
   | { type: 'diagnostic'; fields: Record<string, string> }

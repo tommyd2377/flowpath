@@ -8,7 +8,7 @@ import { ExplorationActionSchema } from './visual-contracts';
 import { z } from 'zod';
 import { ScreenSubmissionSchema } from './screen-contracts';
 import { BriefingGuidanceSchema, type BriefingGuidance } from './briefing-guidance';
-import { INTERVIEW_INSTRUCTIONS } from './briefing-interview';
+import { AUTO_SAVE_INTERVIEW_INSTRUCTIONS, INTERVIEW_INSTRUCTIONS } from './briefing-interview';
 
 type Session = {
   id: string;
@@ -190,7 +190,7 @@ export function createSessionService(options: Options) {
       try {
         const response = await requestOpenAI('https://api.openai.com/v1/live/sessions', {
           method: 'POST', headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
-          body: JSON.stringify({ session: { ...liveSessionConfig([], voice, singleCard), ...(briefing?.mode === 'interview' ? { instructions: INTERVIEW_INSTRUCTIONS } : {}) }, transport: { type: 'webrtc', sdp: offer } }),
+          body: JSON.stringify({ session: { ...liveSessionConfig([], voice, singleCard), ...(briefing?.mode === 'interview' ? { instructions: briefing.autoSave ? AUTO_SAVE_INTERVIEW_INSTRUCTIONS : INTERVIEW_INSTRUCTIONS } : {}) }, transport: { type: 'webrtc', sdp: offer } }),
           redirect: 'error', signal: AbortSignal.timeout(15_000),
         });
         if (!response.ok) {
