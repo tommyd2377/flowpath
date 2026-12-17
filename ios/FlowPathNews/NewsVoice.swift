@@ -2,29 +2,36 @@ import Foundation
 import Combine
 import FlowPathKit
 
-/// A screen cue identifies a story. Only actual playback expands its card.
-/// Keep that transient state separate from the story used to resolve "open it".
+/// Playback starts the highlight. The subject of the conversation, rather than
+/// a silence threshold, determines when it ends.
 struct StoryNarration {
-    private var lastCue: String?
-    private var lastRevision = -1
+    private var focus: String?
+    private var revision = -1
     private var playing = false
     private(set) var target: String?
-    var highlightedID: String? { playing ? target : nil }
+    private(set) var highlightedID: String?
 
     mutating func cue(_ story: String?, revision: Int) {
-        guard story != lastCue || revision != lastRevision else { return }
-        lastCue = story
-        lastRevision = revision
+        guard revision >= self.revision, story != focus || revision != self.revision else { return }
+        focus = story
+        self.revision = revision
+        narration(story, revision: revision)
+    }
+
+    mutating func narration(_ story: String?, revision: Int) {
+        guard revision == self.revision, story == nil || story == focus else { return }
+        // A fresh request can discuss the same story in the same catalog.
         target = story
+        if playing || highlightedID != nil { highlightedID = story }
     }
 
-    mutating func activity(beganSpeaking: Bool, playback: Bool) {
-        // VoiceActivity already bridges the short gaps between syllables.
-        if beganSpeaking || (playing && !playback) { dismiss() }
+    mutating func activity(playback: Bool) {
+        guard playback != playing else { return }
         playing = playback
+        if playback { highlightedID = target }
     }
 
-    mutating func dismiss() { target = nil }
+    mutating func dismiss() { target = nil; highlightedID = nil }
 }
 
 /// News-specific presentation and story selection on the shared voice engine.
@@ -37,6 +44,7 @@ final class NewsVoice: ObservableObject {
     // Only the waveform needs to redraw for each meter reading.
     let levels = CurrentValueSubject<Float, Never>(0)
     @Published var busy = false
+    @Published private(set) var searchProgress: String?
     @Published var draft: BriefingProfile?
     @Published private(set) var speechRevision = 0
     @Published private(set) var narration = StoryNarration()
@@ -93,7 +101,7 @@ final class NewsVoice: ObservableObject {
         connection.onActivity = { [weak self] input, output in
             guard let self, let run = self.run else { return }
             let beganSpeaking = input && !run.inputActive
-            if !run.interview { self.narration.activity(beganSpeaking: beganSpeaking, playback: output) }
+            if !run.interview { self.narration.activity(playback: output) }
             if beganSpeaking { self.speechRevision += 1 }
             run.inputActive = input
             #if DEBUG || FLOWPATH_DIAGNOSTICS
@@ -121,6 +129,7 @@ final class NewsVoice: ObservableObject {
             #endif
             self.run = nil
             self.narration = StoryNarration()
+            self.searchProgress = nil
             self.busy = false
             self.error = message
             self.onEnded?()
@@ -131,6 +140,7 @@ final class NewsVoice: ObservableObject {
     func start(installationID: String, voice: String, storyID: String?, captions: Bool, briefing: [String: Any]? = nil) {
         guard !active, !connecting else { return }
         narration = StoryNarration()
+        searchProgress = nil
         error = nil
         caption = ""
         busy = false
@@ -154,15 +164,19 @@ final class NewsVoice: ObservableObject {
     #if DEBUG
     func simulateNarration(_ id: String) {
         narration.cue(id, revision: 0)
-        narration.activity(beganSpeaking: false, playback: true)
+        narration.activity(playback: true)
     }
     #endif
 
-    func stop() { dismissNarration(); connection.stop() }
+    func stop() { dismissNarration(); searchProgress = nil; connection.stop() }
     func setCaptions(_ enabled: Bool) { connection.setCaptions(enabled) }
 
     func action(_ action: [String: Any]) {
         guard active, let run else { return }
+        if ["select_story", "show_stories", "refresh_stories"].contains(action["type"] as? String ?? "") {
+            searchProgress = nil
+            dismissNarration()
+        }
         if run.interview {
             guard action["type"] as? String == "finish_interview" else { return }
             error = nil
@@ -279,9 +293,13 @@ final class NewsVoice: ObservableObject {
                 #endif
                 return
             }
+            if revision != run.lastRevision { searchProgress = nil }
             run.lastRevision = revision
         }
         switch type {
+        case "narration":
+            guard !run.interview, let revision = event["revision"] as? Int, revision == run.lastRevision else { return }
+            narration.narration(event["storyId"] as? String, revision: revision)
         case "briefing_draft":
             guard run.interview, draft == nil, let profile = event["profile"] as? [String: Any],
                   let value = BriefingProfile.fromInterview(profile) else { return }
@@ -290,6 +308,7 @@ final class NewsVoice: ObservableObject {
         case "research":
             if run.selectionPending && run.desiredStoryID != run.selectedStoryID { return }
             busy = event["busy"] as? Bool ?? false
+            searchProgress = Self.progress(for: event)
             if !busy, let message = event["message"] as? String, !message.isEmpty {
                 error = String(message.prefix(300))
             }
@@ -318,4 +337,19 @@ final class NewsVoice: ObservableObject {
         default: break
         }
     }
+
+    static func progress(for event: [String: Any]) -> String? {
+        guard event["busy"] as? Bool == true else { return nil }
+        switch event["stage"] as? String {
+        case "searching": return "Searching the web…"
+        case "summarizing": return "Preparing your answer…"
+        default: return event["message"] as? String == "Searching the web…" ? "Searching the web…" : nil
+        }
+    }
+
+    #if DEBUG
+    func simulateSearch() {
+        searchProgress = Self.progress(for: ["busy": true, "stage": "searching"])
+    }
+    #endif
 }

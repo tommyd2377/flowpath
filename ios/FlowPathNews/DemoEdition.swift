@@ -183,8 +183,14 @@ enum DemoEdition {
             "assumptions": ["The community remains interested."],
             "signals": ["Funding decisions"]
         ] : nil
+        let series: [String: Any]? = ProcessInfo.processInfo.arguments.contains("-demoSeries") ? [
+            "kind": "web_research", "status": "supported", "annual": true,
+            "question": "Compare pilot budgets", "findings": (2010...2019).map { year in
+                ["text": "\(year) — The fictional pilot had a budget of \(year - 2000) million dollars."]
+            }
+        ] : nil
         return [
-            "headline": headline, "exploration": exploration, "research": NSNull(), "insight": insight ?? NSNull(),
+            "headline": headline, "exploration": exploration, "research": series ?? NSNull(), "insight": insight ?? NSNull(),
             "view": "exploration", "revision": 1, "stories": examples.indices.map(story),
             "storyPreview": selectedStory, "storyCatalog": metadata, "storyCatalogId": catalogID,
             "spotlightStoryId": NSNull(), "spotlightPathId": NSNull(), "pendingPathId": NSNull()

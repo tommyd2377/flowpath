@@ -48,13 +48,23 @@ struct NewsViewport<Content: View>: View {
     let request: [String: Any]?
     let report: ([String: Any]) -> Void
     let onBrowse: () -> Void
-    let content: () -> Content
+    let onBack: () -> Void
+    let content: (Bool) -> Content
 
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var anchors: [ContentAnchor] = []
+    @State private var briefingAnchors: [ContentAnchor] = []
+    @State private var storyAnchors: [ContentAnchor] = []
+    @State private var answerAnchors: [ContentAnchor] = []
+    @State private var showAnswer = false
+    @State private var turning = false
+    private var readingStory: Bool { latestDisplay["view"] as? String == "exploration" }
+    private var anchors: [ContentAnchor] { readingStory ? (showAnswer ? answerAnchors : storyAnchors) : briefingAnchors }
+    private var scrollView: UIScrollView? { readingStory ? (showAnswer ? answerScrollView : storyScrollView) : briefingScrollView }
     @State private var size: CGSize = .zero
-    @State private var scrollView: UIScrollView?
+    @State private var briefingScrollView: UIScrollView?
+    @State private var storyScrollView: UIScrollView?
+    @State private var answerScrollView: UIScrollView?
     @State private var sequence = 0
     @State private var lastObservation = ""
     @State private var lastRequestID = ""
@@ -73,7 +83,8 @@ struct NewsViewport<Content: View>: View {
 
     init(display: [String: Any], stories: [[String: Any]], busy: Bool, voiceActive: Bool, speechRevision: Int = 0,
          request: [String: Any]?, report: @escaping ([String: Any]) -> Void,
-         onBrowse: @escaping () -> Void, @ViewBuilder content: @escaping () -> Content) {
+         onBrowse: @escaping () -> Void, onBack: @escaping () -> Void,
+         @ViewBuilder content: @escaping (Bool) -> Content) {
         self.display = display
         self.stories = stories
         self.busy = busy
@@ -82,6 +93,7 @@ struct NewsViewport<Content: View>: View {
         self.request = request
         self.report = report
         self.onBrowse = onBrowse
+        self.onBack = onBack
         self.content = content
     }
 
@@ -95,6 +107,10 @@ struct NewsViewport<Content: View>: View {
         let cards = anchors.filter { $0.kind == "story" }
         let paths = anchors.filter { $0.kind == "path" }
         let sections = anchors.filter { newsSections.contains($0.kind) }
+        // The other face is reachable by voice, but none of its text is visible.
+        let available = !readingStory ? ["stories"] : newsSections.filter { kind in
+            storyAnchors.contains { $0.kind == kind } || answerAnchors.contains { $0.kind == kind }
+        }
         let visibleSections = sections.filter { isVisible($0) }
         let view = (latestDisplay["view"] as? String) == "exploration" ? "exploration" : "stories"
         let top = anchors.first { $0.kind == "_top" }?.frame.minY ?? 0
@@ -104,7 +120,7 @@ struct NewsViewport<Content: View>: View {
         }?.kind
         let visiblePaths = paths.filter { isVisible($0) }
         let focusedPath = visiblePaths.first { $0.id == latestDisplay["spotlightPathId"] as? String }?.id
-        let focusedStory = cards.first { isVisible($0) && $0.id == latestDisplay["spotlightStoryId"] as? String }?.id
+        let focusedStory = cards.first { $0.expanded && isVisible($0) && $0.id == latestDisplay["spotlightStoryId"] as? String }?.id
         var output: [String: Any] = [
             "contextKey": contextKey, "view": view,
             "width": max(1, min(30000, Int(size.width.rounded()))),
@@ -120,7 +136,7 @@ struct NewsViewport<Content: View>: View {
             "focusedPathId": focusedPath as Any? ?? NSNull(),
             "primarySection": primary as Any? ?? NSNull(), "busy": latestBusy,
             "visibleSections": Array(visibleSections.map(\.kind).prefix(10)),
-            "availableSections": Array(sections.map(\.kind).prefix(10))
+            "availableSections": available
         ]
         if view == "stories" {
             output["storyCatalogId"] = latestDisplay["storyCatalogId"] as? String
@@ -164,7 +180,7 @@ struct NewsViewport<Content: View>: View {
     }
 
     private var observationKey: String {
-        guard voiceActive else { return "" }
+        guard voiceActive, !turning else { return "" }
         let state = snapshot()
         guard JSONSerialization.isValidJSONObject(state),
               let data = try? JSONSerialization.data(withJSONObject: state, options: [.sortedKeys]),
@@ -173,7 +189,7 @@ struct NewsViewport<Content: View>: View {
     }
 
     private func emitObservation(force: Bool = false) {
-        guard voiceActive, latestSceneActive, contextKey == contextKeyForDisplay(display), size.width > 0, size.height > 0 else { return }
+        guard voiceActive, !turning, latestSceneActive, contextKey == contextKeyForDisplay(display), size.width > 0, size.height > 0 else { return }
         let key = observationKey
         guard force || key != lastObservation else { return }
         lastObservation = key
@@ -224,12 +240,13 @@ struct NewsViewport<Content: View>: View {
     }
 
     #if DEBUG
-    private func debugScroll(_ direction: String, using proxy: ScrollViewProxy) {
+    private func debugScroll(_ direction: String, section: String? = nil, using proxy: ScrollViewProxy) {
         let id = UUID().uuidString
         debugScrollRequestID = id
         debugScrollStatus = "working:0"
-        let command: [String: Any] = ["requestId": id, "contextKey": contextKey,
-                                      "scroll": ["direction": direction]]
+        var scroll = ["direction": direction]
+        scroll["section"] = section
+        let command: [String: Any] = ["requestId": id, "contextKey": contextKey, "scroll": scroll]
         Task { await handle(command, using: proxy) }
     }
 
@@ -256,6 +273,26 @@ struct NewsViewport<Content: View>: View {
         guard !Task.isCancelled else { return }
         guard expectedContext == contextKey else { emit(id, outcome: "view_changed"); return }
         guard latestSceneActive else { emit(id, outcome: "hidden"); return }
+        if let scroll = command["scroll"] as? [String: Any], scroll["direction"] as? String == "section",
+           let target = scroll["section"] as? String, !followUpKey(latestDisplay).isEmpty {
+            let next = ["ConversationInsight", "ResearchUpdate"].contains(target)
+            if (next || ["StoryOverview", "EvidencePanel", "ContextNote"].contains(target)), next != showAnswer {
+                guard startingTouch == touchRevision else { emit(id, outcome: "interrupted"); return }
+                showAnswer = next
+                // Give the carousel time to start its turn before checking the new face.
+                try? await Task.sleep(for: .milliseconds(80))
+            }
+        }
+        // A screen receipt should describe the face that actually settled.
+        for _ in 0..<24 {
+            if !turning { break }
+            try? await Task.sleep(for: .milliseconds(50))
+            guard !Task.isCancelled else { return }
+        }
+        guard !Task.isCancelled, id == lastRequestID else { return }
+        guard latestSceneActive else { emit(id, outcome: "hidden"); return }
+        guard expectedContext == contextKey else { emit(id, outcome: "view_changed"); return }
+        guard !turning, startingTouch == touchRevision else { emit(id, outcome: "interrupted"); return }
         if let detail = command["detail"] as? [String: Any],
            let section = detail["section"] as? String, let phrase = detail["phrase"] as? String {
             let matches = anchors.filter {
@@ -333,7 +370,8 @@ struct NewsViewport<Content: View>: View {
                     guard latestSceneActive else { emit(id, outcome: "hidden"); return }
                     guard expectedContext == contextKey, contextKey == contextKeyForDisplay(display) else { emit(id, outcome: "view_changed"); return }
                     guard startingTouch == touchRevision else { emit(id, outcome: "interrupted"); return }
-                    if let storyID, anchors.contains(where: { $0.kind == "StoryOverview" && $0.id == storyID && isVisible($0) }) {
+                    let expected = showAnswer ? ["ConversationInsight", "ResearchUpdate"] : ["StoryOverview"]
+                    if let storyID, anchors.contains(where: { expected.contains($0.kind) && $0.id == storyID && isVisible($0) }) {
                         emit(id, outcome: "ok"); return
                     }
                     try? await Task.sleep(for: .milliseconds(50))
@@ -413,6 +451,23 @@ struct NewsViewport<Content: View>: View {
             emit(id, outcome: progressed ? "ok" : "interrupted")
             return
         }
+        // The new face can finish animating before SwiftUI delivers its layout.
+        // Wait for this article's measurements, never those of a previous face.
+        if direction == "section", let section = spec["section"] as? String,
+           ["StoryOverview", "ConversationInsight", "ResearchUpdate"].contains(section),
+           let storyID = NewsNavigationState(latestDisplay).storyID {
+            for _ in 0..<20 {
+                guard !Task.isCancelled, id == lastRequestID else { return }
+                guard latestSceneActive else { emit(id, outcome: "hidden"); return }
+                guard expectedContext == contextKey else { emit(id, outcome: "view_changed"); return }
+                guard startingTouch == touchRevision else { emit(id, outcome: "interrupted"); return }
+                if !turning && anchors.contains(where: { $0.kind == section && $0.id == storyID && $0.frame.height > 0 }) { break }
+                try? await Task.sleep(for: .milliseconds(50))
+            }
+            guard !turning, anchors.contains(where: { $0.kind == section && $0.id == storyID && $0.frame.height > 0 }) else {
+                emit(id, outcome: "section_unavailable"); return
+            }
+        }
         let candidates = anchors.filter { (latestDisplay["view"] as? String) == "exploration" ? newsSections.contains($0.kind) : $0.kind == "story" }
             .sorted { $0.frame.minY < $1.frame.minY }
         var target: ContentAnchor?
@@ -433,29 +488,87 @@ struct NewsViewport<Content: View>: View {
         emit(id, outcome: current.map { isVisible($0) } == true ? "ok" : "interrupted")
     }
 
+    private func page(_ answer: Bool, briefing: Bool = false, using proxy: ScrollViewProxy) -> some View {
+        let owner = briefing ? $briefingScrollView : (answer ? $answerScrollView : $storyScrollView)
+        return ScrollView {
+            VStack(spacing: 0) {
+                Color.clear.frame(height: 1).contentAnchor("_top", id: answer ? "answer-top" : "top")
+                content(answer)
+                Color.clear.frame(height: 1).contentAnchor("_bottom", id: answer ? "answer-bottom" : "bottom")
+            }
+            .background(ScrollViewAccessor(scrollView: owner)
+                .frame(width: 0, height: 0))
+        }
+        .environment(\.contentHighlight, highlightedID)
+        .coordinateSpace(name: "flowViewport")
+        .simultaneousGesture(DragGesture(minimumDistance: 2).onChanged { drag in
+            touchRevision += 1
+            if abs(drag.translation.height) >= 16 { onBrowse() }
+            cancelAutomaticScroll()
+        })
+        .onPreferenceChange(ContentAnchorKey.self) { value in
+            // The outgoing list can still publish measurements after the article
+            // mounts. Never let it replace the Story face's geometry, or vice versa.
+            if briefing { briefingAnchors = value }
+            else if answer { answerAnchors = value }
+            else { storyAnchors = value }
+            #if DEBUG
+            if showAnswer == answer { showDebugSectionIfAvailable(using: proxy) }
+            #endif
+        }
+    }
+
+    private func storyControls(hasAnswer: Bool) -> some View {
+        HStack {
+            Button(action: onBack) {
+                Label("All stories", systemImage: "arrow.left")
+                    .font(.subheadline.weight(.medium))
+                    .frame(minHeight: 44)
+            }
+            .foregroundStyle(Color.newsBlue)
+            .accessibilityHint("Return to the news briefing")
+            Spacer()
+            if hasAnswer {
+                Picker("Story view", selection: Binding(get: { showAnswer }, set: { next in
+                    touchRevision += 1
+                    cancelAutomaticScroll()
+                    showAnswer = next
+                })) {
+                    Text("Story").tag(false)
+                    Text("Answer").tag(true)
+                }
+                .pickerStyle(.segmented)
+                .frame(maxWidth: 180)
+            }
+        }
+        .padding(.horizontal, 20)
+    }
+
     var body: some View {
+        let detail = display["view"] as? String == "exploration"
+        let key = followUpKey(display)
+        return VStack(spacing: 0) {
+            if detail { storyControls(hasAnswer: !key.isEmpty) }
+            viewport(detail: detail, key: key)
+                // Extend the carousel's measured bounds through the home indicator.
+                // Both faces have bottom padding for their final link.
+                .ignoresSafeArea(.container, edges: detail ? .bottom : [])
+        }
+    }
+
+    private func viewport(detail: Bool, key: String) -> some View {
         GeometryReader { geometry in
             ScrollViewReader { proxy in
-                ScrollView {
-                    VStack(spacing: 0) {
-                        Color.clear.frame(height: 1).contentAnchor("_top", id: "top")
-                        content()
-                        Color.clear.frame(height: 1).contentAnchor("_bottom", id: "bottom")
+                ZStack {
+                    if detail {
+                        PanelCarousel(showSecond: showAnswer, turning: $turning) {
+                            page(false, using: proxy)
+                        } second: {
+                            if !key.isEmpty { page(true, using: proxy).id(key) }
+                        }
+                    } else {
+                        page(false, briefing: true, using: proxy)
                     }
-                    .background(ScrollViewAccessor(scrollView: $scrollView).frame(width: 0, height: 0))
-                }
-                .environment(\.contentHighlight, highlightedID)
-                .coordinateSpace(name: "flowViewport")
-                .simultaneousGesture(DragGesture(minimumDistance: 2).onChanged { _ in
-                    touchRevision += 1
-                    onBrowse()
-                    cancelAutomaticScroll()
-                })
-                .onPreferenceChange(ContentAnchorKey.self) { value in
-                    anchors = value
-                    #if DEBUG
-                    showDebugSectionIfAvailable(using: proxy)
-                    #endif
                 }
                 .onAppear {
                     size = geometry.size
@@ -499,13 +612,15 @@ struct NewsViewport<Content: View>: View {
                         scroll("flow:path:\(value)", using: proxy)
                     }
                 }
-                .onChange(of: followUpKey(display)) { old, new in
+                .onChange(of: key, initial: true) { _, next in
                     latestDisplay = display
-                    guard voiceActive, !new.isEmpty, old != new,
-                          (display["view"] as? String) == "exploration" else { return }
-                    let insight = display["insight"] as? [String: Any] ?? [:]
-                    let section = insight.isEmpty ? "ResearchUpdate" : "ConversationInsight"
-                    showSection(section, id: nil, using: proxy)
+                    if next.isEmpty {
+                        answerAnchors = []
+                        answerScrollView = nil
+                    } else {
+                        cancelAutomaticScroll()
+                    }
+                    showAnswer = !next.isEmpty
                 }
                 .task(id: observationKey) {
                     try? await Task.sleep(for: .milliseconds(200))
@@ -538,6 +653,10 @@ struct NewsViewport<Content: View>: View {
                                 .accessibilityIdentifier("debug-scroll-down")
                             Button("Test bottom") { debugScroll("bottom", using: proxy) }
                                 .accessibilityIdentifier("debug-scroll-bottom")
+                            if detail {
+                                Button("Test story") { debugScroll("section", section: "StoryOverview", using: proxy) }
+                                    .accessibilityIdentifier("debug-story")
+                            }
                         }
                         .padding(8)
                         .background(.regularMaterial)
@@ -549,14 +668,23 @@ struct NewsViewport<Content: View>: View {
     }
 }
 
-private func followUpKey(_ display: [String: Any]) -> String {
+func followUpKey(_ display: [String: Any]) -> String {
     let insight = display["insight"] as? [String: Any] ?? [:]
     let research = display["research"] as? [String: Any] ?? [:]
-    let current = insight.isEmpty && (research["kind"] as? String) == "web_research" ? research : insight
+    guard display["view"] as? String == "exploration" else { return "" }
+    let current: [String: Any]
+    if let summary = insight["summary"] as? String, !summary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        current = insight
+    } else if insight.isEmpty, research["kind"] as? String == "web_research",
+              let findings = research["findings"] as? [[String: Any]],
+              findings.contains(where: { !(($0["text"] as? String) ?? "").isEmpty })
+                || ["partial", "unavailable"].contains(research["status"] as? String ?? "") {
+        current = research
+    } else { return "" }
     guard !current.isEmpty, JSONSerialization.isValidJSONObject(current),
           let data = try? JSONSerialization.data(withJSONObject: current, options: [.sortedKeys]),
           let key = String(data: data, encoding: .utf8) else { return "" }
-    return key
+    return (NewsNavigationState(display).storyID ?? "") + ":" + key
 }
 
 func contextKeyForDisplay(_ display: [String: Any]) -> String {

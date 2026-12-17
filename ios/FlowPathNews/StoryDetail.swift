@@ -6,8 +6,7 @@ import FlowPathKit
 @MainActor
 struct StoryDetail: View {
     let display: [String: Any]
-    let busy: Bool
-    let action: ([String: Any]) -> Void
+    let followUp: Bool
 
     @State private var evidenceOpen = false
 
@@ -55,23 +54,18 @@ struct StoryDetail: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 22) {
-            Button { action(["type": "show_stories"]) } label: {
-                Label("All stories", systemImage: "arrow.left")
-                    .font(.subheadline.weight(.medium))
+            if followUp {
+                if !insight.isEmpty { insightSection }
+                else { researchSection }
+            } else {
+                storyOverview
+                if detailText(progress["phase"]) == "failed" && snapshot.isEmpty {
+                    detailNote("More context is unavailable",
+                               "We couldn’t finish gathering more context. The initial reporting is still available.")
+                        .contentAnchor("ContextNote", id: headlineID, text: "More context is unavailable")
+                }
+                if !facts.isEmpty || !sources.isEmpty { evidenceSection }
             }
-            .foregroundStyle(detailBlue)
-            .accessibilityHint("Return to the news briefing")
-            .padding(.bottom, 2)
-
-            storyOverview
-            if !insight.isEmpty { insightSection }
-            else if detailText(research["kind"]) == "web_research" { researchSection }
-            if detailText(progress["phase"]) == "failed" && snapshot.isEmpty {
-                detailNote("More context is unavailable",
-                           "We couldn’t finish gathering more context. The initial reporting is still available.")
-                    .contentAnchor("ContextNote", id: headlineID, text: "More context is unavailable")
-            }
-            if !facts.isEmpty || !sources.isEmpty { evidenceSection }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 20)
@@ -147,29 +141,38 @@ struct StoryDetail: View {
 
     private var researchSection: some View {
         let researchSources = detailRecords(research["sources"])
+        let annual = research["annual"] as? Bool == true
+        let title = annual ? "Year-by-year comparison" : (detailNonempty(research["question"]) ?? "What the latest reporting adds")
+        let findings = detailRecords(research["findings"])
+        let gaps = detailStrings(research["uncertainties"])
         return VStack(alignment: .leading, spacing: 14) {
             detailEyebrow("MORE CONTEXT", icon: "globe.americas")
-            Text(detailNonempty(research["question"]) ?? "What the latest reporting adds")
+            Text(title)
                 .font(.title3.weight(.semibold)).foregroundStyle(detailTextColor)
-                .contentAnchor("ResearchTitle", id: headlineID, text: detailText(research["question"]))
+                .contentAnchor("ResearchTitle", id: headlineID, text: title)
             if !detailText(research["researchedAt"]).isEmpty {
                 Text(detailDate(detailText(research["researchedAt"]))).font(.caption).foregroundStyle(detailMuted)
             }
-            ForEach(Array(detailRecords(research["findings"]).enumerated()), id: \.offset) { index, fact in
+            if findings.isEmpty && gaps.isEmpty {
+                detailParagraph("I couldn’t verify this answer from the available sources.")
+            }
+            ForEach(Array(findings.enumerated()), id: \.offset) { index, fact in
                 VStack(alignment: .leading, spacing: 6) {
                     detailParagraph(detailText(fact["text"]))
                         .contentAnchor("ResearchParagraph", id: "\(headlineID)-finding-\(index)", text: detailText(fact["text"]))
-                    let ids = detailStrings(fact["sourceIds"])
-                    detailSources(researchSources.filter { ids.contains(detailText($0["id"])) })
+                    if !annual {
+                        let ids = detailStrings(fact["sourceIds"])
+                        detailSources(researchSources.filter { ids.contains(detailText($0["id"])) })
+                    }
                 }
             }
             detailAnchoredList("What this could mean", detailStrings(research["implications"]), kind: "ResearchParagraph", prefix: "\(headlineID)-implications")
-            detailAnchoredList("Still open", detailStrings(research["uncertainties"]), kind: "ResearchParagraph", prefix: "\(headlineID)-uncertainties")
+            detailAnchoredList("Still open", gaps, kind: "ResearchParagraph", prefix: "\(headlineID)-uncertainties")
             detailSources(researchSources)
         }.frame(maxWidth: .infinity, alignment: .leading)
             .padding(20).background(detailCard).clipShape(RoundedRectangle(cornerRadius: 13))
             .overlay(RoundedRectangle(cornerRadius: 13).stroke(detailBorder, lineWidth: 1))
-            .contentAnchor("ResearchUpdate", id: headlineID, text: detailText(research["question"]))
+            .contentAnchor("ResearchUpdate", id: headlineID, text: title)
     }
 
     private var evidenceSection: some View {

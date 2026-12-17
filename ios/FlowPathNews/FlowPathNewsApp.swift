@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import FlowPathKit
 
 @main
@@ -25,7 +26,7 @@ struct FlowPathNewsApp: App {
 
 extension Color {
     static let newsBlue = Color(hex: 0x9CB9FF)
-    static let ink = Color(hex: 0x0D1017)
+    static let ink = Color(hex: 0x10141D)
     static let mutedNews = Color(hex: 0xA2AFC5)
 }
 
@@ -40,7 +41,7 @@ private let voices: [FlowVoice] = [
 ]
 
 private enum Sheet: String, Identifiable {
-    case voices, about, settings, review
+    case voices, about, settings
     var id: String { rawValue }
 }
 
@@ -63,6 +64,7 @@ private struct NewsHome: View {
     @State private var revealed = false
     @State private var retake = false
     @State private var launchInterview = false
+    @State private var interviewSaved = false
     @State private var sheet: Sheet?
     @State private var pendingStory: String?
     @State private var askVoice = false
@@ -93,12 +95,12 @@ private struct NewsHome: View {
     private var waveHeight: CGFloat { compact ? 48 : 90 }
 
     private func surface(in geometry: GeometryProxy) -> some View {
-        // Place the wave about 69% up the full screen. Keep room for larger text.
+        // Place the wave about 65% up the full screen. Keep room for larger text.
         let insets = geometry.safeAreaInsets
-        let waveCenter = (geometry.size.height + insets.top + insets.bottom) * 0.31 - insets.top
+        let waveCenter = (geometry.size.height + insets.top + insets.bottom) * 0.35 - insets.top
         let aboveWave = 54 + titleHeight + (interviewing ? interviewHeight : 0) + waveHeight / 2
         return VStack(spacing: 0) {
-            toolbar.background(Color.ink)
+            toolbar
             if !revealed {
                 Spacer(minLength: 4).frame(maxHeight: max(4, waveCenter - aboveWave))
             }
@@ -114,7 +116,7 @@ private struct NewsHome: View {
                     }
                 }
                 conversationControl
-                if let progress = model.storyProgress {
+                if let progress = voice.searchProgress ?? model.storyProgress {
                     HStack(spacing: 8) {
                         ProgressView().controlSize(.small).tint(Color.newsBlue)
                         Text(progress).font(.subheadline).foregroundStyle(Color.newsBlue)
@@ -137,18 +139,17 @@ private struct NewsHome: View {
                     }
                     .padding(.horizontal, 18).padding(.bottom, 6)
                 }
-            }.background(Color.ink)
+            }
             if !revealed {
                 welcomeActions
                 Spacer(minLength: 4)
             } else {
-                Divider().overlay(Color.white.opacity(0.04))
                 storyContent
                     .transition(.opacity.animation(.easeOut(duration: reduceMotion ? 0 : 0.45)
                         .delay(reduceMotion ? 0 : 0.46)))
             }
         }
-        .background((revealed ? Color(hex: 0x10141D) : Color.ink).ignoresSafeArea())
+        .background(Color.ink.ignoresSafeArea())
     }
 
     private var welcomeTitle: String {
@@ -160,12 +161,14 @@ private struct NewsHome: View {
     private var storyContent: some View {
         NewsViewport(display: model.display, stories: model.stories, busy: busy,
                      voiceActive: voice.active, speechRevision: voice.speechRevision,
-                     request: screenRequest, report: reportScreen, onBrowse: voice.dismissNarration) {
+                     request: screenRequest, report: reportScreen, onBrowse: voice.dismissNarration,
+                     onBack: { act(["type": "show_stories"]) }) { followUp in
             if detail {
-                StoryDetail(display: model.display, busy: busy, action: act)
+                StoryDetail(display: model.display, followUp: followUp)
                     .disabled(voice.connecting)
             } else if !model.stories.isEmpty {
-                Briefing(model: model, busy: busy, speakingStoryID: voice.active ? voice.narration.highlightedID : nil, action: act)
+                Briefing(model: model, busy: busy, voiceActive: talking,
+                         speakingStoryID: voice.active ? voice.narration.highlightedID : nil, action: act)
                     .disabled(voice.connecting)
             } else if let error = model.error, !model.loading {
                 ContentUnavailableView {
@@ -185,26 +188,39 @@ private struct NewsHome: View {
         if interviewing {
             if talking {
                 if voice.busy { ProgressView("Preparing your preferences…") }
-                Button("Review answers", action: reviewAnswers)
+                Button("Finish interview", action: finishInterview)
                     .buttonStyle(.borderedProminent).foregroundStyle(Color.ink)
-                    .disabled(!voice.active || voice.busy).accessibilityIdentifier("review-answers")
+                    .disabled(!voice.active || voice.busy).accessibilityIdentifier("finish-interview")
+            } else if let pending = voice.draft {
+                Text(preferences.error ?? "Couldn’t save your briefing on this iPhone.")
+                    .font(.footnote).multilineTextAlignment(.center).padding(.horizontal)
+                Button("Retry save") { saveInterview(pending) }.frame(minHeight: 44)
+                Button("Discard answers", role: .destructive) {
+                    voice.draft = nil
+                    preferences.error = nil
+                    retake = false
+                }.frame(minHeight: 44)
             } else {
-                Text("OpenAI processes your voice and answers. Skip any question. Only preferences you review and save stay on this iPhone.")
+                Text("OpenAI processes your voice and answers. Skip any question. When you finish, your preferences save automatically on this iPhone.")
                     .font(.footnote).foregroundStyle(Color.mutedNews)
                     .multilineTextAlignment(.center).padding(.horizontal, 28)
-                Button("Set up manually") { sheet = .settings }.frame(minHeight: 44)
-                    .accessibilityIdentifier("briefing-settings")
+                if !retake {
+                    Button("Set up manually") { sheet = .settings }.frame(minHeight: 44)
+                        .accessibilityIdentifier("briefing-settings")
+                }
                 Button(retake ? "Cancel" : "Skip for now") { offered = true; retake = false }
                     .frame(minHeight: 44).accessibilityIdentifier("briefing-skip")
             }
         } else {
+            if interviewSaved {
+                Label("Briefing saved on this iPhone", systemImage: "checkmark.circle.fill")
+                    .font(.subheadline).foregroundStyle(Color.newsBlue)
+                    .accessibilityIdentifier("briefing-saved")
+            }
             if ready {
                 Button("Read without voice", action: reveal)
                     .frame(minHeight: 44).accessibilityIdentifier("read-briefing")
             }
-            Button { sheet = .settings } label: {
-                Label("Your Briefing", systemImage: "slider.horizontal.3").font(.subheadline)
-            }.frame(minHeight: 44).accessibilityIdentifier("briefing-settings")
         }
         if let error = model.error, model.stories.isEmpty && !model.loading && !talking {
             Text(error).font(.footnote).multilineTextAlignment(.center).padding(.horizontal)
@@ -217,23 +233,36 @@ private struct NewsHome: View {
         withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.82)) { revealed = true }
     }
 
-    private func reviewAnswers() {
+    private func finishInterview() {
         #if DEBUG
         if model.offline {
             voice.active = false
-            voice.draft = BriefingProfile(interests: ["Science"], depth: "deep")
+            voice.draft = BriefingProfile(name: "Alex", interests: ["Science"], depth: "deep")
             return
         }
         #endif
         voice.action(["type": "finish_interview"])
     }
 
+    private func applyPreferences() {
+        offered = preferences.profile != nil
+        retake = false
+        model.personalize(preferences.profile)
+    }
+
+    private func saveInterview(_ profile: BriefingProfile) {
+        guard preferences.save(profile) else { return }
+        voice.draft = nil
+        applyPreferences()
+        interviewSaved = true
+    }
+
     var body: some View {
         GeometryReader { geometry in surface(in: geometry) }
         .sheet(item: $sheet, onDismiss: {
-            voice.draft = nil
             if launchInterview {
                 launchInterview = false
+                interviewSaved = false
                 retake = true
                 model.receive(["view": "stories"])
                 revealed = false
@@ -248,14 +277,9 @@ private struct NewsHome: View {
                           supportReference: String(model.installationID.suffix(12))) {
                     sheet = .settings
                 }
-            case .settings, .review:
-                BriefingSettings(preferences: preferences, draft: destination == .review ? voice.draft : nil,
-                                 onInterview: { launchInterview = true },
-                                 onSaved: {
-                    offered = preferences.profile != nil
-                    retake = false
-                    model.personalize(preferences.profile)
-                })
+            case .settings:
+                BriefingSettings(preferences: preferences, onInterview: { launchInterview = true },
+                                 onSaved: { interviewSaved = false; applyPreferences() })
             }
         }
         .alert("Explore this story with AI?", isPresented: Binding(
@@ -282,6 +306,13 @@ private struct NewsHome: View {
         .task {
             guard !started else { return }
             started = true
+            #if FLOWPATH_DIAGNOSTICS
+            // A local maintenance launch skips networking and leaves all other settings intact.
+            if ProcessInfo.processInfo.environment["FLOWPATH_RESET_BRIEFING"] == "1" {
+                if preferences.reset() { offered = false }
+                return
+            }
+            #endif
             let news = model
             voice.onDisplay = { [weak news, screenBinding = $screenRequest] state in
                 if let request = state["_screenRequest"] as? [String: Any] {
@@ -292,7 +323,8 @@ private struct NewsHome: View {
                     SessionDiagnostics.shared.record(.result, fields: [
                         "event": "phone received display", "view": state["view"] as? String ?? "",
                         "storyId": news?.storyID ?? "", "revision": String(state["revision"] as? Int ?? 0),
-                        "status": state["insight"] is [String: Any] ? "follow-up card present" : "no follow-up card"
+                        "status": followUpKey(state).isEmpty ? "no follow-up card" :
+                            (state["insight"] is [String: Any] ? "follow-up card present" : "research card present")
                     ])
                     #endif
                 }
@@ -314,8 +346,17 @@ private struct NewsHome: View {
             if !Task.isCancelled { slow = true }
         }
         .onChange(of: voice.draft) { _, draft in
-            if draft != nil { sheet = .review }
+            if let draft { saveInterview(draft) }
         }
+        .task(id: interviewSaved) {
+            guard interviewSaved else { return }
+            try? await Task.sleep(for: .seconds(4))
+            if !Task.isCancelled { interviewSaved = false }
+        }
+        .onChange(of: voice.active && scenePhase == .active, initial: true) { _, keepAwake in
+            UIApplication.shared.isIdleTimerDisabled = keepAwake
+        }
+        .onDisappear { UIApplication.shared.isIdleTimerDisabled = false }
         .onChange(of: scenePhase) { _, phase in
             if phase == .background { voice.stop() }
         }
@@ -377,6 +418,7 @@ private struct NewsHome: View {
                 Button { sheet = .about } label: {
                     Image(systemName: "info.circle").font(.title3).frame(width: 44, height: 44)
                 }.accessibilityLabel("About").accessibilityIdentifier("about")
+                    .disabled(voice.draft != nil)
             }
         }
         .padding(.leading, 20).padding(.trailing, 10).padding(.vertical, 5)
@@ -390,7 +432,7 @@ private struct NewsHome: View {
                     .frame(height: waveHeight)
                     .padding(.horizontal, 12)
                 if talking {
-                    Label(voice.connecting ? "Cancel connection" : "End conversation", systemImage: "stop.circle.fill")
+                    Label(voice.connecting ? "Cancel connection" : interviewing ? "Cancel interview" : "End conversation", systemImage: "stop.circle.fill")
                         .font(.subheadline.weight(.semibold)).foregroundStyle(Color(hex: 0xFF979B))
                     if captions && !voice.caption.isEmpty {
                         Text(voice.caption).font(.callout).lineLimit(3).multilineTextAlignment(.center)
@@ -406,8 +448,8 @@ private struct NewsHome: View {
                 } else if ready {
                     Text(!revealed ? "Tap the waveform to begin" : detail ? "Tap to talk about this story" : "Tap the waveform to talk")
                         .font(.subheadline.weight(.semibold)).foregroundStyle(Color.newsBlue)
-                    if !compact {
-                        Text(revealed ? "Ask about a headline or choose a story below." : "Ask about any headline. You can interrupt at any time.")
+                    if !compact && !revealed {
+                        Text("Ask about any headline. You can interrupt at any time.")
                             .font(.footnote).foregroundStyle(Color.mutedNews)
                             .multilineTextAlignment(.center).padding(.horizontal, 18)
                     }
@@ -418,9 +460,9 @@ private struct NewsHome: View {
             .padding(.bottom, compact ? 12 : 22).contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .disabled(!talking && !interviewing && !ready)
+        .disabled(voice.draft != nil || (!talking && !interviewing && !ready))
         .accessibilityIdentifier("conversation")
-        .accessibilityLabel(talking ? (voice.connecting ? "Cancel connection" : "End conversation") :
+        .accessibilityLabel(talking ? (voice.connecting ? "Cancel connection" : interviewing ? "Cancel interview" : "End conversation") :
                                 (interviewing ? "Start voice interview" : ready ? "Start conversation" : "Conversation unavailable"))
         .accessibilityValue(voice.active && captions ? voice.caption : "")
     }
@@ -504,7 +546,7 @@ private struct NewsHome: View {
         if !interview { reveal() }
         voice.start(installationID: model.installationID, voice: selected,
                     storyID: interview ? nil : model.storyID, captions: captions,
-                    briefing: interview ? ["mode": "interview"] : preferences.profile?.sessionGuidance(stories: model.stories))
+                    briefing: interview ? ["mode": "interview", "autoSave": true] : preferences.profile?.sessionGuidance(stories: model.stories))
     }
 
     #if DEBUG
@@ -520,7 +562,8 @@ private struct NewsHome: View {
             model.receive(["view": "stories", "spotlightStoryId": id])
             return
         }
-        if target == "gathering", let story = model.stories.first {
+        if target == "searching" { voice.simulateSearch() }
+        if ["gathering", "searching"].contains(target), let story = model.stories.first {
             model.receive(["view": "exploration", "headline": story, "storyResearch": ["phase": "gathering"]])
             return
         }

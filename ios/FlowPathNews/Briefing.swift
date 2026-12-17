@@ -4,6 +4,7 @@ import FlowPathKit
 struct Briefing: View {
     @ObservedObject var model: NewsModel
     let busy: Bool
+    let voiceActive: Bool
     let speakingStoryID: String?
     let action: ([String: Any]) -> Void
 
@@ -13,17 +14,14 @@ struct Briefing: View {
             ForEach(model.stories.indices, id: \.self) { index in
                 let story = model.stories[index]
                 if let id = story["id"] as? String, let title = story["title"] as? String {
-                    Button {
+                    PreviewableStory(number: index + 1, story: story, title: title,
+                                     focused: speakingStoryID == id, previewEnabled: !voiceActive) {
                         action(["type": "select_story", "storyId": id])
-                    } label: {
-                        StoryCard(number: index + 1, story: story, title: title,
-                                  focused: speakingStoryID == id)
                     }
-                    .buttonStyle(StoryPress())
                     .disabled(model.busy || model.loading)
                     .accessibilityAddTraits(speakingStoryID == id ? .isSelected : [])
                     .accessibilityIdentifier("story-\(index + 1)")
-                    .contentAnchor("story", id: id, text: title)
+                    .contentAnchor("story", id: id, expanded: speakingStoryID == id, text: title)
                 }
             }
         }
@@ -68,9 +66,47 @@ struct Briefing: View {
     }
 }
 
+private struct PreviewableStory: View {
+    let number: Int
+    let story: [String: Any]
+    let title: String
+    let focused: Bool
+    let previewEnabled: Bool
+    let action: () -> Void
+    @State private var pressed = false
+    @State private var held = false
+
+    var body: some View {
+        Button {
+            if !held { action() }
+            held = false
+        } label: {
+            StoryCard(number: number, story: story, title: title,
+                      focused: focused || (previewEnabled && pressed && held))
+        }
+        .buttonStyle(StoryPress(previewing: held) { down in
+            // The button cancels its press when the scroll view takes over.
+            // Keep a completed hold consumed through the release action.
+            if down { held = false }
+            pressed = down
+        })
+        .task(id: pressed && previewEnabled) {
+            guard pressed && previewEnabled else { return }
+            try? await Task.sleep(for: .milliseconds(350))
+            guard !Task.isCancelled, pressed else { return }
+            held = true
+        }
+        .accessibilityAction { action() }
+    }
+}
+
 private struct StoryPress: ButtonStyle {
+    let previewing: Bool
+    let changed: (Bool) -> Void
+
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label.opacity(configuration.isPressed ? 0.65 : 1)
+        configuration.label.opacity(configuration.isPressed && !previewing ? 0.75 : 1)
+            .onChange(of: configuration.isPressed) { _, down in changed(down) }
     }
 }
 

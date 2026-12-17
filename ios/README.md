@@ -23,23 +23,25 @@ xcodebuild -project ios/FlowPathNews.xcodeproj -scheme FlowPathNews \
   -destination 'generic/platform=iOS' -configuration Release CODE_SIGNING_ALLOWED=NO build
 ```
 
-## Build 9 phone checks
+## Build 12 phone checks
 
 The separate **FlowPath News Test** build uses these command-line overrides at the end of the Xcode build command. Keep the normal app target and installed app intact.
 
 ```sh
 xcodebuild -project ios/FlowPathNews.xcodeproj -scheme FlowPathNews -configuration Release \
-  -destination 'generic/platform=iOS' CURRENT_PROJECT_VERSION=9 PRODUCT_BUNDLE_IDENTIFIER=me.thomasdevito.flowpathnews.test \
+  -destination 'generic/platform=iOS' CURRENT_PROJECT_VERSION=12 PRODUCT_BUNDLE_IDENTIFIER=me.thomasdevito.flowpathnews.test \
   'INFOPLIST_KEY_CFBundleDisplayName=FlowPath News Test' \
   SWIFT_ACTIVE_COMPILATION_CONDITIONS=FLOWPATH_DIAGNOSTICS
 ```
 
-- On a phone with an existing profile, open **Your Briefing** and check that the saved preferences are present. On a fresh install, try the optional interview. Skip a question, correct an answer and tap **Review answers**. Confirm you can edit or cancel the draft. Save and relaunch to check that **Your Briefing** retained the preferences. You can retake the interview or delete the profile from that screen. Manual setup and **Read without voice** work without the microphone.
-- Check that the wave starts near the upper third of the screen, grows with either speaker and settles between turns. The first card should stay compact when reading without voice. During a spoken introduction, check that only the story being discussed expands. Interrupt, scroll by hand or end the conversation and check that the extra text and highlight disappear.
+- In the optional interview, skip a question and correct an answer. Agree to finish by voice or tap **Finish interview**. Check for a brief saved confirmation without a review sheet. Relaunch and check **About → Your Briefing**. Canceling a retake should keep the previous profile. You can also edit or delete it there. Manual setup and **Read without voice** work without the microphone.
+- Check that the screen stays awake during a hands-free interview or news conversation and returns to normal Auto-Lock afterward. Switching apps or locking manually should end the session.
+- Check that the wave starts near the upper third of the screen, grows with either speaker and settles between turns. With voice off, hold a headline to preview the summary, lift to dismiss it, and tap to open. A drag should still scroll. With voice on, the highlight should survive a pause and a follow-up, move to a new subject and clear on manual browsing, “let me read” or hangup.
+- Open a story and ask for a comparison that requires web research. Check for “Searching the web…” and “Preparing your answer…” above the carousel. Check both panels extend to the bottom and their last lines can scroll above the home indicator. Say “back to the main story” from Answer, then “all stories”, then “back to the original article”. The answer should remain available.
 - Wait for the briefing to be ready. Confirm that tapping the waveform moves it to the top as the stories appear. Compare **Open up number five** against the actual fifth headline. Try two separate scroll requests, then **Go back**. Check that saying **Hey** alone leaves the page alone.
 - In an ordinary conversation, give a time preference for today. Reopen **Your Briefing** to check that the saved time has stayed the same.
 
-The reviewed profile lives in a protected app-support directory excluded from backups. Voice interview audio and temporary transcripts are processed by OpenAI. Interview text is excluded from issue reports. The app keeps the first three stories and ranks the remaining headlines on the phone. Only the resulting ID order, preferred depth and available minutes accompany a personalized voice session. Each session still has a five-minute maximum.
+The saved profile lives in a protected app-support directory excluded from backups. Voice interview audio and temporary transcripts are processed by OpenAI. Interview text is excluded from issue reports. The app keeps the first three stories and ranks the remaining headlines on the phone. Only the resulting ID order, preferred depth and available minutes accompany a personalized voice session. Each session still has a five-minute maximum.
 
 ## Reporting issues
 

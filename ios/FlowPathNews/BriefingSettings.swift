@@ -1,9 +1,9 @@
 import SwiftUI
+import UIKit
 
-/// Review and edit the profile before saving it on this device.
+/// Manual setup and edits to the profile saved on this device.
 struct BriefingSettings: View {
     @ObservedObject var preferences: BriefingPreferences
-    let draft: BriefingProfile?
     let onInterview: () -> Void
     let onSaved: () -> Void
     @Environment(\.dismiss) private var dismiss
@@ -16,13 +16,16 @@ struct BriefingSettings: View {
     @State private var perspective = ""
     @State private var confirmReset = false
     @State private var initialized = false
+    private enum Field: Hashable { case name, background, region, interests, perspective }
+    @FocusState private var focusedField: Field?
 
     var body: some View {
         NavigationStack {
             Form {
                 Section {
-                    Text(draft == nil ? "Shape a briefing around your interests and the time you have." : "Review the answers from your conversation and change anything before saving.")
+                    Text("Shape a briefing around your interests and the time you have.")
                         .foregroundStyle(Color.mutedNews)
+                        .background(BriefingDismissKeyboard { focusedField = nil }.frame(width: 0, height: 0))
                     Button {
                         dismiss()
                         onInterview()
@@ -31,12 +34,14 @@ struct BriefingSettings: View {
                     }.accessibilityIdentifier("briefing-interview")
                 }
                 Section("About you") {
-                    TextField("Name", text: $name).accessibilityIdentifier("briefing-name")
-                    TextField("What you do", text: $background).accessibilityIdentifier("briefing-background")
-                    TextField("City or region", text: $region).accessibilityIdentifier("briefing-region")
+                    TextField("Name", text: $name).focused($focusedField, equals: .name).accessibilityIdentifier("briefing-name")
+                    TextField("What you do", text: $background).focused($focusedField, equals: .background).accessibilityIdentifier("briefing-background")
+                    TextField("City or region", text: $region).focused($focusedField, equals: .region).accessibilityIdentifier("briefing-region")
                     TextField("Interests, separated by commas", text: $interests, axis: .vertical)
+                        .focused($focusedField, equals: .interests)
                         .accessibilityIdentifier("briefing-interests")
                     TextField("What would you like to understand better?", text: $perspective, axis: .vertical)
+                        .focused($focusedField, equals: .perspective)
                         .accessibilityIdentifier("briefing-perspective")
                 }
                 Section("Your daily briefing") {
@@ -63,10 +68,16 @@ struct BriefingSettings: View {
                 }
             }
             .scrollContentBackground(.hidden)
+            .scrollDismissesKeyboard(.immediately)
             .background(Color.ink.ignoresSafeArea())
             .navigationTitle("Your Briefing")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                ToolbarItemGroup(placement: .keyboard) {
+                    Spacer()
+                    Button("Done") { focusedField = nil }
+                        .accessibilityIdentifier("briefing-keyboard-done")
+                }
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Save") { save() }.accessibilityIdentifier("briefing-save")
@@ -87,7 +98,7 @@ struct BriefingSettings: View {
     private func load() {
         guard !initialized else { return }
         initialized = true
-        let profile = draft ?? preferences.profile ?? BriefingProfile()
+        let profile = preferences.profile ?? BriefingProfile()
         name = profile.name
         background = profile.background
         region = profile.region
@@ -107,5 +118,63 @@ struct BriefingSettings: View {
         profile.minutes = minutes
         profile.perspective = perspective.trimmingCharacters(in: .whitespacesAndNewlines)
         if preferences.save(profile) { dismiss(); onSaved() }
+    }
+}
+
+private struct BriefingDismissKeyboard: UIViewRepresentable {
+    let dismiss: () -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator(dismiss: dismiss) }
+    func makeUIView(context: Context) -> UIView {
+        let view = UIView(frame: .zero)
+        view.isUserInteractionEnabled = false
+        return view
+    }
+    func updateUIView(_ view: UIView, context: Context) {
+        context.coordinator.dismiss = dismiss
+        DispatchQueue.main.async {
+            var candidate = view.superview
+            while let current = candidate {
+                if let scroll = current as? UIScrollView {
+                    context.coordinator.install(on: scroll)
+                    break
+                }
+                candidate = current.superview
+            }
+        }
+    }
+    static func dismantleUIView(_ view: UIView, coordinator: Coordinator) {
+        coordinator.remove()
+    }
+
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        var dismiss: () -> Void
+        private weak var owner: UIView?
+        private lazy var tap: UITapGestureRecognizer = {
+            let gesture = UITapGestureRecognizer(target: self, action: #selector(didTap))
+            gesture.cancelsTouchesInView = false
+            gesture.delegate = self
+            return gesture
+        }()
+        init(dismiss: @escaping () -> Void) { self.dismiss = dismiss }
+        func install(on view: UIView) {
+            guard owner !== view else { return }
+            remove()
+            owner = view
+            view.addGestureRecognizer(tap)
+        }
+        func remove() { owner?.removeGestureRecognizer(tap); owner = nil }
+        @objc private func didTap() { dismiss() }
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+            var view = touch.view
+            while let current = view {
+                if current is UITextField || current is UITextView || current is UIControl { return false }
+                if current === owner { break }
+                view = current.superview
+            }
+            return true
+        }
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                               shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool { true }
     }
 }

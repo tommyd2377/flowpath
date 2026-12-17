@@ -4,27 +4,73 @@ import XCTest
 @testable import FlowPathKit
 
 final class StoryNarrationTests: XCTestCase {
-    func testOnlyStoryPlaybackExpandsACard() {
+    func testSearchWithNoCitedFiguresStillShowsTheFinalExplanation() {
+        var research: [String: Any] = ["kind": "web_research", "findings": []]
+        XCTAssertTrue(followUpKey(["view": "exploration", "research": research]).isEmpty)
+        research["status"] = "partial"
+        research["uncertainties"] = ["No comparable figures available."]
+        XCTAssertFalse(followUpKey(["view": "exploration", "research": research]).isEmpty)
+        XCTAssertTrue(followUpKey(["view": "stories", "research": research]).isEmpty)
+    }
+
+    func testPlaybackStartsHighlightAndStoryChangeReplacesIt() {
         var voice = StoryNarration()
         voice.cue("one", revision: 0)
         XCTAssertNil(voice.highlightedID)
-        voice.activity(beganSpeaking: false, playback: true)
+        voice.activity(playback: true)
         XCTAssertEqual(voice.highlightedID, "one")
-        voice.activity(beganSpeaking: false, playback: false)
-        XCTAssertNil(voice.highlightedID)
-        voice.activity(beganSpeaking: false, playback: true)
-        XCTAssertNil(voice.highlightedID)
+        voice.activity(playback: false)
+        XCTAssertEqual(voice.highlightedID, "one")
+        voice.cue("one", revision: 0)
+        XCTAssertEqual(voice.highlightedID, "one")
         voice.cue("two", revision: 0)
         XCTAssertEqual(voice.highlightedID, "two")
         voice.cue(nil, revision: 1)
         XCTAssertNil(voice.highlightedID)
     }
 
-    func testInterruptionAndBrowsingRetireCuesEvenAcrossRepeatedDisplays() {
+    func testMicrophoneOverlapAndPlaybackPausesDoNotLoseStory() {
+        var meter = VoiceActivity()
         var voice = StoryNarration()
         voice.cue("one", revision: 0)
-        voice.activity(beganSpeaking: false, playback: true)
-        voice.activity(beganSpeaking: true, playback: true)
+        for time in [0.0, 0.1, 0.2, 0.3] {
+            let state = meter.sample(input: 0.06, output: 0.2, now: time)
+            if time > 0 { XCTAssertTrue(state.inputActive) }
+            voice.activity(playback: state.outputActive)
+            XCTAssertEqual(voice.highlightedID, "one")
+        }
+        voice.activity(playback: meter.sample(input: 0, output: 0, now: 1.6).outputActive)
+        XCTAssertEqual(voice.highlightedID, "one")
+        voice.activity(playback: meter.sample(input: 0.3, output: 0, now: 60).outputActive)
+        XCTAssertEqual(voice.highlightedID, "one")
+        voice.activity(playback: true)
+        XCTAssertEqual(voice.highlightedID, "one")
+        voice.narration(nil, revision: 0)
+        voice.activity(playback: false)
+        voice.activity(playback: true)
+        XCTAssertNil(voice.highlightedID)
+        voice.narration("one", revision: 0)
+        XCTAssertEqual(voice.highlightedID, "one")
+        voice.cue("two", revision: 1)
+        voice.narration(nil, revision: 0)
+        voice.narration("one", revision: 1)
+        XCTAssertEqual(voice.highlightedID, "two")
+    }
+
+    @MainActor
+    func testOnlyActiveWebResearchHasSearchProgress() {
+        XCTAssertEqual(NewsVoice.progress(for: ["busy": true, "stage": "searching"]), "Searching the web…")
+        XCTAssertEqual(NewsVoice.progress(for: ["busy": true, "message": "Searching the web…"]), "Searching the web…")
+        XCTAssertEqual(NewsVoice.progress(for: ["busy": true, "stage": "summarizing"]), "Preparing your answer…")
+        XCTAssertNil(NewsVoice.progress(for: ["busy": true, "message": "Exploring the story…"]))
+        XCTAssertNil(NewsVoice.progress(for: ["busy": false, "stage": "searching"]))
+    }
+
+    func testExplicitDismissalAndBrowsingRetireCuesEvenAcrossRepeatedDisplays() {
+        var voice = StoryNarration()
+        voice.cue("one", revision: 0)
+        voice.activity(playback: true)
+        voice.narration(nil, revision: 0)
         XCTAssertNil(voice.highlightedID)
         voice.cue("one", revision: 0)
         XCTAssertNil(voice.highlightedID)
@@ -156,8 +202,10 @@ final class VoiceSocketTests: XCTestCase {
         let transport = Transport()
         let socket = try await open(transport)
         defer { socket.close() }
-        _ = try await socket.request("POST", body: "fixture", newsMode: "single_card", briefing: ["mode": "interview"])
-        XCTAssertEqual(transport.lastStart["briefing"] as? [String: String], ["mode": "interview"])
+        _ = try await socket.request("POST", body: "fixture", newsMode: "single_card", briefing: ["mode": "interview", "autoSave": true])
+        let briefing = try XCTUnwrap(transport.lastStart["briefing"] as? [String: Any])
+        XCTAssertEqual(briefing["mode"] as? String, "interview")
+        XCTAssertEqual(briefing["autoSave"] as? Bool, true)
         XCTAssertNil(transport.lastStart["diagnostics"])
     }
 

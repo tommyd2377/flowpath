@@ -7,14 +7,15 @@ final class NewsUITests: XCTestCase {
         continueAfterFailure = false
         app = XCUIApplication()
         app.launchArguments = ["-offline", "-resetPreview"]
-        if name.contains("testConversationTapArea") || name.contains("testMarkIssue") || name.contains("testInterviewReview") || name.contains("testWelcomeVoice") { app.launchArguments.append("-simulateVoice") }
+        if name.contains("testConversationTapArea") || name.contains("testMarkIssue") || name.contains("testInterview") || name.contains("testWelcomeVoice") { app.launchArguments.append("-simulateVoice") }
         if name.contains("testVoiceSpotlight") { app.launchArguments += ["-simulateVoice", "-screen", "spotlight"] }
-        if name.contains("testStoryProgress") { app.launchArguments += ["-screen", "gathering"] }
+        if name.contains("testStoryProgress") { app.launchArguments += ["-screen", name.contains("Search") ? "searching" : "gathering"] }
         if name.contains("testStoryFollowUp") { app.launchArguments.append("-demoInsight") }
         if name.contains("testVoiceScroll") { app.launchArguments.append("-testVoiceScroll") }
+        if name.contains("testVoiceScrollSeries") { app.launchArguments.append("-demoSeries") }
         app.launch()
         XCTAssertTrue(app.buttons["conversation"].waitForExistence(timeout: 15))
-        let newWelcomeTest = name.contains("testWelcome") || name.contains("testInterviewReview")
+        let newWelcomeTest = name.contains("testWelcome") || name.contains("testInterview")
         let screenCapture = name.contains("testStoryProgress") || name.contains("testVoiceSpotlight")
         if !newWelcomeTest && !screenCapture {
             let skip = app.buttons["briefing-skip"]
@@ -33,11 +34,11 @@ final class NewsUITests: XCTestCase {
         let initialY = conversation.frame.midY
         let skip = app.buttons["briefing-skip"]
         XCTAssertTrue(skip.waitForExistence(timeout: 10))
-        XCTAssertEqual((conversation.frame.minY + 45) / app.frame.height, 0.31, accuracy: 0.045)
+        XCTAssertEqual((conversation.frame.minY + 45) / app.frame.height, 0.35, accuracy: 0.03)
         skip.tap()
         let read = app.buttons["read-briefing"]
         XCTAssertTrue(read.waitForExistence(timeout: 5))
-        XCTAssertEqual((conversation.frame.minY + 45) / app.frame.height, 0.31, accuracy: 0.045)
+        XCTAssertEqual((conversation.frame.minY + 45) / app.frame.height, 0.35, accuracy: 0.03)
         XCTAssertFalse(app.buttons["story-1"].exists)
         read.tap()
         XCTAssertTrue(app.buttons["story-1"].waitForExistence(timeout: 10))
@@ -55,21 +56,42 @@ final class NewsUITests: XCTestCase {
         XCTAssertLessThan(conversation.frame.midY, initialY)
     }
 
-    func testInterviewReviewAndSave() {
+    func testInterviewAutoSavesAndOnlyShowsPreferencesFromAbout() {
         let conversation = app.buttons["conversation"]
         XCTAssertFalse(app.buttons["story-1"].exists)
         conversation.tap()
-        let review = app.buttons["review-answers"]
-        XCTAssertTrue(review.waitForExistence(timeout: 10))
-        review.tap()
-        let save = app.buttons["briefing-save"]
-        XCTAssertTrue(save.waitForExistence(timeout: 10))
-        save.tap()
+        let finish = app.buttons["finish-interview"]
+        XCTAssertTrue(finish.waitForExistence(timeout: 10))
+        finish.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["briefing-saved"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["read-briefing"].waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["briefing-save"].exists)
+        XCTAssertFalse(app.buttons["briefing-settings"].exists)
+        app.buttons["about"].tap()
         app.buttons["briefing-settings"].tap()
         XCTAssertTrue(app.buttons["briefing-save"].waitForExistence(timeout: 10))
-        app.buttons["Cancel"].tap()
+        XCTAssertEqual(app.textFields["briefing-name"].value as? String, "Alex")
+        app.buttons["briefing-interview"].tap()
+        XCTAssertTrue(finish.waitForExistence(timeout: 5))
+        conversation.tap()
+        XCTAssertTrue(app.buttons["briefing-skip"].waitForExistence(timeout: 5))
+        app.buttons["briefing-skip"].tap()
+        app.buttons["about"].tap()
+        app.buttons["briefing-settings"].tap()
+        XCTAssertEqual(app.textFields["briefing-name"].value as? String, "Alex")
+        app.buttons["briefing-save"].tap()
         XCTAssertFalse(app.buttons["story-1"].exists)
+    }
+
+    func testInterviewCancellationDoesNotSave() {
+        let conversation = app.buttons["conversation"]
+        conversation.tap()
+        XCTAssertTrue(app.buttons["finish-interview"].waitForExistence(timeout: 5))
+        XCTAssertEqual(conversation.label, "Cancel interview")
+        conversation.tap()
+        XCTAssertTrue(app.buttons["briefing-skip"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["read-briefing"].exists)
+        XCTAssertFalse(app.buttons["briefing-save"].exists)
     }
 
     func testStoryProgressIsAboveStoryAndOutsideStopButton() {
@@ -79,6 +101,26 @@ final class NewsUITests: XCTestCase {
         XCTAssertGreaterThanOrEqual(status.frame.minY, app.buttons["conversation"].frame.maxY - 1)
         XCTAssertLessThan(status.frame.maxY, app.buttons["All stories"].frame.minY)
         XCTAssertLessThan(status.frame.maxY, app.frame.height * 0.5)
+    }
+
+    func testStoryProgressShowsWebSearchAboveBothPanels() {
+        let status = app.descendants(matching: .any)["story-progress"]
+        XCTAssertTrue(status.waitForExistence(timeout: 5))
+        XCTAssertEqual(status.label, "Searching the web…")
+        XCTAssertLessThan(status.frame.maxY, app.buttons["All stories"].frame.minY)
+        XCTAssertGreaterThanOrEqual(status.frame.minY, app.buttons["conversation"].frame.maxY - 1)
+    }
+
+    func testHoldToPreviewReleasesWithoutOpeningAndNextTapStillOpens() {
+        let story = app.buttons["story-1"]
+        let consent = app.alerts["Explore this story with AI?"]
+        XCTAssertFalse(story.label.contains("A fictional pilot"))
+        story.press(forDuration: 2.4)
+        XCTAssertFalse(consent.exists)
+        XCTAssertFalse(app.buttons["All stories"].exists)
+        XCTAssertFalse(story.label.contains("A fictional pilot"))
+        story.tap()
+        XCTAssertTrue(consent.waitForExistence(timeout: 5))
     }
 
     func testVoiceSpotlightFollowsTheRequestedStoryAndClearsOnStop() {
@@ -102,6 +144,32 @@ final class NewsUITests: XCTestCase {
         XCTAssertFalse(focused.isSelected)
         XCTAssertFalse(focused.label.contains("A fictional arts center"))
         XCTAssertEqual(app.buttons["conversation"].label, "End conversation")
+    }
+
+    func testVoiceScrollSeriesBackToStoryKeepsAnswerAndFillsScreen() {
+        app.buttons["story-1"].tap()
+        let consent = app.alerts["Explore this story with AI?"]
+        XCTAssertTrue(consent.waitForExistence(timeout: 5))
+        consent.buttons["Allow story analysis"].tap()
+        let title = "Year-by-year comparison"
+        XCTAssertTrue(app.staticTexts[title].waitForExistence(timeout: 5))
+        let answer = app.scrollViews.containing(.staticText, identifier: title).firstMatch
+        XCTAssertEqual(answer.frame.maxY, app.frame.maxY, accuracy: 2)
+        let last = app.staticTexts["2019 — The fictional pilot had a budget of 19 million dollars."]
+        answer.swipeUp()
+        for _ in 0..<3 where last.frame.maxY > answer.frame.maxY { answer.swipeUp() }
+        XCTAssertTrue(last.isHittable)
+        XCTAssertLessThanOrEqual(last.frame.maxY, answer.frame.maxY)
+        app.buttons["debug-story"].tap()
+        let status = app.staticTexts["debug-scroll-status"]
+        let complete = expectation(for: NSPredicate(format: "NOT (label BEGINSWITH 'working:')"), evaluatedWith: status)
+        wait(for: [complete], timeout: 5)
+        XCTAssertTrue(status.label.hasPrefix("ok:"), status.label)
+        XCTAssertTrue(app.staticTexts["THE STORY"].isHittable)
+        let story = app.scrollViews.containing(.staticText, identifier: "THE STORY").firstMatch
+        XCTAssertEqual(story.frame.maxY, app.frame.maxY, accuracy: 2)
+        app.segmentedControls.buttons["Answer"].tap()
+        XCTAssertTrue(last.waitForExistence(timeout: 5))
     }
 
     func testVoiceScrollMovesByPageAndStopsAtBoundary() {
@@ -146,19 +214,35 @@ final class NewsUITests: XCTestCase {
         let consent = app.alerts["Explore this story with AI?"]
         XCTAssertTrue(consent.waitForExistence(timeout: 5))
         consent.buttons["Allow story analysis"].tap()
-        XCTAssertTrue(app.staticTexts["THE STORY"].waitForExistence(timeout: 5))
-        XCTAssertFalse(app.staticTexts["Possible next steps"].exists)
-        let scroll = app.scrollViews.firstMatch
         let followUp = app.staticTexts["What might happen next?"]
-        for _ in 0..<5 where !followUp.isHittable { scroll.swipeUp() }
+        XCTAssertTrue(followUp.waitForExistence(timeout: 5))
         XCTAssertTrue(followUp.isHittable)
         XCTAssertTrue(app.staticTexts["MORE CONTEXT"].exists)
+        XCTAssertFalse(app.staticTexts["THE STORY"].exists)
+        XCTAssertFalse(app.staticTexts["Possible next steps"].exists)
+        app.segmentedControls.buttons["Story"].tap()
+        XCTAssertTrue(app.staticTexts["THE STORY"].waitForExistence(timeout: 5))
+        XCTAssertFalse(followUp.exists)
+        let scroll = app.scrollViews.containing(.staticText, identifier: "THE STORY").firstMatch
         let sources = app.staticTexts["Reporting & sources"]
         for _ in 0..<5 where !sources.isHittable { scroll.swipeUp() }
         XCTAssertTrue(sources.isHittable)
         sources.tap()
-        XCTAssertTrue(app.links["A fictional report about the neighborhood pilot"].waitForExistence(timeout: 5))
-        for _ in 0..<5 where !app.buttons["All stories"].isHittable { scroll.swipeDown() }
+        scroll.swipeUp()
+        // SwiftUI exposes Link as a button on iOS 26 and as a link on iOS 27.
+        let source = app.descendants(matching: .any)
+            .matching(identifier: "A fictional report about the neighborhood pilot").firstMatch
+        XCTAssertTrue(source.waitForExistence(timeout: 5))
+        XCTAssertTrue(source.isHittable)
+        let position = source.frame.minY
+        app.segmentedControls.buttons["Answer"].tap()
+        XCTAssertTrue(followUp.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["All stories"].isHittable)
+        app.segmentedControls.buttons["Story"].tap()
+        XCTAssertTrue(source.waitForExistence(timeout: 5))
+        XCTAssertEqual(source.frame.minY, position, accuracy: 3)
+        app.segmentedControls.buttons["Answer"].tap()
+        XCTAssertTrue(followUp.waitForExistence(timeout: 5))
         app.buttons["All stories"].tap()
         XCTAssertTrue(app.buttons["story-1"].waitForExistence(timeout: 5))
     }
@@ -243,5 +327,28 @@ final class NewsUITests: XCTestCase {
         let system = XCUIApplication(bundleIdentifier: "com.apple.springboard")
         let microphoneAlert = system.alerts.matching(NSPredicate(format: "label CONTAINS[c] %@", "microphone")).firstMatch
         XCTAssertFalse(microphoneAlert.exists)
+    }
+
+    func testWelcomeBriefingKeyboardDismissalPreservesDraft() {
+        app.buttons["briefing-settings"].tap()
+        let name = app.textFields["briefing-name"]
+        XCTAssertTrue(name.waitForExistence(timeout: 5))
+        name.tap()
+        name.typeText("Alex")
+        let done = app.buttons["briefing-keyboard-done"]
+        XCTAssertTrue(done.waitForExistence(timeout: 5))
+        done.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 3))
+        XCTAssertEqual(name.value as? String, "Alex")
+        name.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+        app.staticTexts["Shape a briefing around your interests and the time you have."].tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 3))
+        XCTAssertEqual(name.value as? String, "Alex")
+        name.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+        app.staticTexts["Shape a briefing around your interests and the time you have."].swipeDown()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 3))
+        XCTAssertEqual(name.value as? String, "Alex")
     }
 }
