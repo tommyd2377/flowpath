@@ -6,9 +6,15 @@ type Navigation = { name: 'show_stories'; args: Record<string, never> } | { name
 // past action, negations and requests with a second task need the full context.
 export function iphoneNavigation(transcript: string): Navigation | undefined {
   if (transcript.length > 240) return;
-  const words = transcript.toLowerCase().replace(/[.,!?…]/g, ' ').replace(/\s+/g, ' ').trim()
-    .replace(/^(?:(?:okay|ok|all right|alright|yeah|yes|please|just|um|uh|can you|could you|would you|no i said|i said) )+/, '')
-    .replace(/ please$/, '');
+  // Transcription can retain an earlier sentence, breath markers and fillers.
+  // Only consider a final standalone imperative and reject quoted speech.
+  if (/["“”‘]/.test(transcript) || /\?.+\S/.test(transcript)) return;
+  const parts = transcript.toLowerCase().replace(/\[(?:breath|sigh|inhale|exhale)\]/g, ' ')
+    .replace(/[’]/g, "'").replace(/\?\s*$/, '').split(/[.!…]+/).map(part => part.trim()).filter(Boolean);
+  if (parts.length > 1 && /\b(?:don'?t|do not|never|not|did you|did i|should i|whether|if|scroll|open|show|go back|take me|return)\b/.test(parts.slice(0, -1).join(' '))) return;
+  const words = (parts.at(-1) ?? '').replace(/[,]/g, ' ').replace(/\s+/g, ' ').trim()
+    .replace(/^(?:(?:you know|let's|lets|let us|okay|ok|all right|alright|yeah|yes|please|just|um|uh|can you|could you|would you|no i said|i said) )+/, '')
+    .replace(/(?: please| i said)$/, '');
   const numberMatch = /^(?:open(?: up)?|go to|take me to|show(?: me)?) (?:the )?(?:(?:story|article|number) )?(#?[a-z0-9]+)(?: (?:story|article))?$/.exec(words);
   if (numberMatch) {
     const names = ['one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve', 'thirteen', 'fourteen', 'fifteen', 'sixteen', 'seventeen', 'eighteen', 'nineteen', 'twenty'];

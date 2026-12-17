@@ -271,10 +271,36 @@ test('the single analysis card keeps sources from its own follow-up search', asy
   });
   t.after(() => h.control.close());
   h.control.selectStory(catalog.items[0].id); await turns();
+  const beforeFollowUp = h.events.length;
   h.socket.user(question); await turns();
   confirm(h, lastRequest(h), 'exploration'); await turns();
+  assert.match(JSON.stringify(h.requests.at(-1)?.input), /The card will appear with the final answer/);
   assert.equal(latestView(h).insight?.title, 'Two outcomes');
   assert.deepEqual(latestView(h).research?.sources, [source]);
+  const cards = h.events.slice(beforeFollowUp).filter(e => e.type === 'display' &&
+    (e.display.insight || e.display.research?.kind === 'web_research'));
+  assert.equal(cards.length, 1, 'research and synthesis appear together once');
+});
+
+test('a search-only answer appears once and a cancelled search cannot replace the briefing', async t => {
+  const question = 'What changed recently?';
+  for (const cancel of [false, true]) {
+    const result = { kind: 'web_research', status: 'supported', question, researchedAt: new Date().toISOString(),
+      findings: [{ text: 'A finding', sourceIds: [] }], implications: [], uncertainties: [], sources: [] };
+    let finish!: (value: typeof result) => void;
+    const pending = new Promise<typeof result>(resolve => { finish = resolve; });
+    const h = await setup({ output: [liveTool('search_web', { question })], overrides: { search: async () => pending } });
+    t.after(() => h.control.close());
+    h.control.selectStory(catalog.items[0].id); await turns();
+    h.socket.user(question); await turns();
+    confirm(h, lastRequest(h), 'exploration'); await turns();
+    assert.equal(h.requests.length, 1);
+    if (cancel) h.control.act?.({ type: 'show_stories' });
+    finish(result); await turns();
+    assert.equal(latestView(h).view, cancel ? 'stories' : 'exploration');
+    assert.equal(h.events.filter(e => e.type === 'display' && e.display.research).length, cancel ? 0 : 1);
+    assert.deepEqual(latestView(h).research, cancel ? null : result);
+  }
 });
 
 test('a local briefing can focus its second story by saved ID after returning from detail', async t => {
@@ -511,4 +537,22 @@ test('a changed edition ignores stale personal ordering without dropping or addi
   t.after(() => h.control.close());
   await highlightFirst(h);
   assert.deepEqual(lastRequest(h).catalog?.storyIds, catalog.items.map(item => item.id));
+});
+
+test('fragmented conversational return executes without a model handoff', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const h = await setup(); t.after(() => h.control.close());
+  h.control.selectStory(catalog.items[0].id); await turns();
+  h.events.length = 0;
+  h.control.observeAudio?.({ inputActive: true, outputActive: false });
+  const fragments = ['[breath', '] You know', ' let’s go', ' back to', ' all the', ' stories'];
+  fragments.forEach((delta, i) => h.socket.frame({ type: 'session.input_transcript.delta', delta, start_ms: i * 100, end_ms: (i + 1) * 100 }));
+  h.control.observeAudio?.({ inputActive: false, outputActive: false });
+  h.socket.frame({ type: 'session.output_transcript.delta', delta: 'Back to all stories.', start_ms: 650, end_ms: 1000 });
+  t.mock.timers.tick(1200); await turns();
+  assert.equal(h.requests.length, 0);
+  assert.equal(latestView(h).view, 'stories');
+  const request = lastRequest(h);
+  assert.equal(confirm(h, request, 'stories'), true);
+  await turns();
 });

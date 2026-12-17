@@ -2,6 +2,24 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { iphoneNavigation } from '../lib/iphone-navigation';
 
+test('spoken fillers and a separate preceding sentence permit a clear return command', () => {
+  for (const phrase of [
+    "[breath] You know let's go back to all the stories",
+    'The previous topic was interesting. Yeah. Um, Yeah let’s go back to all the stories I said',
+    'Okay, let us go back to the headlines',
+    'Could you go back to all the stories?',
+  ]) assert.deepEqual(iphoneNavigation(phrase), { name: 'show_stories', args: {} }, phrase);
+  for (const phrase of [
+    'Do not go back. Go back to all stories',
+    'Did you go back? Go back to all stories',
+    'She said "go back to all stories"',
+    'Go back to all stories and open the first one',
+    'Yeah um you know',
+    'I wonder if we should go back to all stories',
+    'Scroll down. Go back to all stories',
+  ]) assert.equal(iphoneNavigation(phrase), undefined, phrase);
+});
+
 test('recognizes conversational standalone commands', () => {
   for (const phrase of ['All right, go back to all the stories', 'Yeah, go back to all the articles']) {
     assert.deepEqual(iphoneNavigation(phrase), { name: 'show_stories', args: {} });

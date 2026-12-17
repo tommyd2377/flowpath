@@ -8,7 +8,7 @@ import { DetailTargetSchema, ScrollArgsSchema, catalogScreenReady, pathScreenRea
 import { SINGLE_CARD_INSTRUCTIONS, SINGLE_CARD_TOOLS, VOICE_INSTRUCTIONS, VOICE_TOOLS, type ExplorationBackend, type VoiceControl, type VoiceControlOptions, type VoiceStatus } from './voice-tools';
 import { createInterviewControl } from './briefing-interview';
 import { iphoneNavigation } from './iphone-navigation';
-import { displayResult, emptyDisplay, InsightSchema, ResearchDisplaySchema, type ExplorationAction, type ResearchDisplay } from './visual-contracts';
+import { displayResult, emptyDisplay, InsightSchema, ResearchDisplaySchema, type ExplorationAction, type ExplorationDisplay, type ResearchDisplay } from './visual-contracts';
 import { storyCatalogMetadata, toStoryHeadline, type CuratedStory } from './story-contracts';
 import { EventSnapshotSchema } from './atlas/contracts';
 import { createPossibilityWalkthrough } from './possibility-walkthrough';
@@ -447,8 +447,9 @@ export function createRealtimeControl(options: Options): VoiceControl {
     return { kind: 'path_preview', researchPending: true, node, headline: display.headline,
       attribution: 'Existing hypothetical path and assumptions. Deeper possibilities are still pending; this is not new reporting.' };
   };
+  type AnswerCard = Pick<ExplorationDisplay, 'insight' | 'research'>;
   async function execute(name: string, rawArgs: string, signal: AbortSignal, turnId: string,
-    searchedThisTurn: boolean, focusedAtStart?: string, followUpResearch?: ResearchDisplay) {
+    stageCard: (fields: Partial<AnswerCard>) => void, focusedAtStart?: string, followUpResearch?: ResearchDisplay) {
     if (++toolCalls > 64) throw new Error('This conversation has reached its tool limit.');
     let version = revision;
     let silent = false;
@@ -601,8 +602,12 @@ export function createRealtimeControl(options: Options): VoiceControl {
                 return { error: 'Open the requested story first.', reason: 'no open story' };
               }
               stopBriefing();
-              display = { ...display, insight: insight.data, view: 'exploration',
-                ...(options.singleCard && !searchedThisTurn ? { research: story === focusedAtStart ? followUpResearch ?? null : null } : {}) };
+              if (options.singleCard) {
+                stageCard({ insight: insight.data,
+                  ...(story === focusedAtStart && followUpResearch ? { research: followUpResearch } : {}) });
+                return { queued: true, message: 'The card will appear with the final answer. Finish the response now.' };
+              }
+              display = { ...display, insight: insight.data, view: 'exploration' };
               emit({ type: 'display', display, revision });
               return { shown: true };
             }
@@ -642,7 +647,10 @@ export function createRealtimeControl(options: Options): VoiceControl {
       const result = await operation(); signal.throwIfAborted();
       if (closed || version !== revision && name !== 'choose_story') throw new DOMException('Cancelled', 'AbortError');
       const next = updateDisplay(result);
-      if (next !== display) { display = next; emit({ type: 'display', display, revision }); }
+      if (next !== display) {
+        if (options.singleCard && name === 'search_web') stageCard({ research: next.research });
+        else { display = next; emit({ type: 'display', display, revision }); }
+      }
       const failed = 'error' in result || (options.singleCard && 'outcome' in result && result.outcome !== 'ok');
       return { data: result, silent: silent && !failed };
     } finally { if (!closed) emit({ type: 'research', busy: pending > 0, message: '', revision }); }
@@ -692,19 +700,24 @@ export function createRealtimeControl(options: Options): VoiceControl {
       }
       trace('speech routed', { turnId, action: command?.name ?? 'analyst', reason: local ? 'standalone transcript' : 'voice handoff' });
       if (local && !command) return { text: '', silent: true };
-      let searchedThisTurn = false;
       let focusedAtStart: string | undefined;
       let followUpResearch: ResearchDisplay | undefined;
+      // A search and its synthesis are one answer. Hold only this turn's fields,
+      // so late story updates survive and prior questions never supply sources.
+      let stagedCard: AnswerCard | undefined;
+      let stagedRevision: number | undefined;
+      const stageCard = (fields: Partial<AnswerCard>) => {
+        if (stagedRevision !== revision) stagedCard = undefined;
+        stagedRevision = revision;
+        stagedCard = { insight: null, research: null, ...stagedCard, ...fields };
+      };
       const runTool = async (name: string, args: string, task: AbortSignal) => {
         trace('action requested', { turnId, tool: name });
         const began = Date.now();
         try {
-          const response = await execute(name, args, task, turnId, searchedThisTurn, focusedAtStart, followUpResearch);
-          if (name === 'search_web') {
-            searchedThisTurn = 'kind' in response.data && response.data.kind === 'web_research';
-            if (focusedAtStart && 'findingsForSpeech' in response.data) {
-              followUpResearch = ResearchDisplaySchema.safeParse(response.data.findingsForSpeech).data;
-            }
+          const response = await execute(name, args, task, turnId, stageCard, focusedAtStart, followUpResearch);
+          if (name === 'search_web' && focusedAtStart && 'findingsForSpeech' in response.data) {
+            followUpResearch = ResearchDisplaySchema.safeParse(response.data.findingsForSpeech).data;
           }
           trace('action result', { turnId, tool: name, latency: String(Date.now() - began),
             ...('error' in response.data ? { reason: name === 'show_analysis' && 'reason' in response.data
@@ -754,6 +767,11 @@ export function createRealtimeControl(options: Options): VoiceControl {
       const answer = await runLiveBackend({ apiKey: options.apiKey, fetch: options.fetch, signal,
         instructions: options.singleCard ? SINGLE_CARD_INSTRUCTIONS + (pacing ? " " + pacing : "") : VOICE_INSTRUCTIONS, context: { ...context, ...conversation }, tools,
         onUsage: usage => emit({ type: 'backend_usage', usage }), execute: runTool });
+      if (options.singleCard && stagedCard && !signal.aborted && !closed && stagedRevision === revision &&
+          story && display.view === 'exploration' && display.headline?.id === story) {
+        display = { ...display, ...stagedCard };
+        emit({ type: 'display', display, revision });
+      }
       trace('assistant result', { turnId, result: answer.silent ? 'silent' : 'answer' });
       return answer;
     },
