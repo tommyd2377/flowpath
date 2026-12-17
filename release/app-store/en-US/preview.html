@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>FlowPath News · iPhone listing preview</title>
+<style>
+:root { color-scheme:dark; font: 17px/1.55 -apple-system, BlinkMacSystemFont, sans-serif; background:#0d1017; color:#eff4ff }
+* { box-sizing:border-box }
+body { max-width:1360px; padding:clamp(20px,4vw,60px); margin:auto }
+header { display:flex; align-items:center; gap:22px }
+header img { width:clamp(76px,10vw,115px); border-radius:23% }
+h1,h2,p { margin:0 }
+h1 { letter-spacing:-.035em; font-size:clamp(25px,4vw,38px) }
+h2 { font-size:21px; letter-spacing:-.02em; margin-bottom:8px }
+header p,aside,small { color:#a7b5d0 }
+aside { margin-bottom:26px; font-size:14px }
+strong { color:#a3c3ff; font-size:12px; text-transform:uppercase; letter-spacing:.1em }
+section { padding-top:26px; margin-top:26px; border-top:1px solid #273244 }
+nav { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:baseline; gap:12px }
+select { padding:9px 14px; background:#172138; color:#c9dbff; border:1px solid #344c7c; font:inherit; font-size:14px; border-radius:14px }
+.gallery { display:grid; grid-template-columns:repeat(5,minmax(200px,1fr)); gap:14px; overflow-x:auto; padding:14px 0; scroll-snap-type:x mandatory }
+.gallery a { scroll-snap-align:start; display:block }
+.gallery img { display:block; width:100%; aspect-ratio:1320/2868; border-radius:21px; border:1px solid #283653 }
+.gallery a:focus-visible img, .gallery a:hover img { border-color:#86aaff }
+article { max-width:740px; color:#cbd5e7 }
+article p { margin-block:12px }
+@media(max-width:580px) { .gallery { grid-template-columns:repeat(5,75vw) } }
+</style>
+</head>
+<body>
+<aside><strong>Product page draft</strong> &nbsp; / &nbsp; English (U.S.) &nbsp; · &nbsp; Version 1.0 &nbsp; · &nbsp; Local preview only</aside>
+<header>
+<img src="../../../ios/FlowPathNews/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png" alt="">
+<div><h1>FlowPath News</h1><p>Talk through the news</p><small>News &nbsp; · &nbsp; iPhone</small></div>
+</header>
+<section>
+<nav><h2>iPhone screenshots</h2>
+<select aria-label="Screenshot size">
+<option value="1320x2868">1320 × 2868</option><option value="1206x2622">1206 × 2622</option>
+</select></nav>
+<div class="gallery"></div>
+<small>Captured in the native app with fictional sample stories. Select a screen to view the original PNG.</small>
+</section>
+<section>
+<h2>Description</h2>
+<article>
+<p>Understand the news through conversation. FlowPath News brings together a briefing of current stories and lets you explore the questions that interest you.</p>
+<p>Choose a story, ask what happened and talk through why it matters. Follow possible paths to consider how a situation could develop, then explore the reporting and sources behind the discussion.</p>
+<ul><li>Browse a shared briefing of U.S. and world stories.</li><li>Talk naturally with an AI voice and choose the voice you prefer.</li><li>Explore possible next steps and compare different paths.</li><li>Open cited sources to read more.</li></ul>
+<p>FlowPath News uses artificial intelligence. Generated summaries and possible paths can contain mistakes. Check the linked reporting when accuracy matters. Internet access is required.</p>
+</article>
+</section>
+<script>
+const size = document.querySelector("select")
+const gallery = document.querySelector(".gallery")
+function render() {
+  gallery.replaceChildren()
+  for (const [name, label] of [["01-briefing","Briefing"],["02-story","A story and its context"],["03-explore","Explore a possible path"],["04-comparison","Compare paths"],["05-voices","Select a voice"]]) {
+    const link = document.createElement("a")
+    link.href = "screenshots/" + size.value + "/" + name + ".png"
+    const image = new Image()
+    image.src = link.href
+    image.alt = label
+    link.append(image)
+    gallery.append(link)
+  }
+}
+size.addEventListener("change",render)
+render()
+</script>
+</body>
+</html>

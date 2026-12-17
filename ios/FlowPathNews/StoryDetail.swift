@@ -1,0 +1,326 @@
+import SwiftUI
+import FlowPathKit
+
+// This view renders the server's fixed story and exploration vocabulary.
+// Text from the service is displayed as data, never as executable interface code.
+@MainActor
+struct StoryDetail: View {
+    let display: [String: Any]
+    let busy: Bool
+    let action: ([String: Any]) -> Void
+
+    @State private var evidenceOpen = false
+
+    private var headline: [String: Any] { detailRecord(display["headline"]) }
+    private var exploration: [String: Any] { detailRecord(display["exploration"]) }
+    private var research: [String: Any] { detailRecord(display["research"]) }
+    private var progress: [String: Any] { detailRecord(display["storyResearch"]) }
+    private var insight: [String: Any] { detailRecord(display["insight"]) }
+    private var headlineID: String { detailText(headline["id"]) }
+    private var preview: [String: Any] {
+        let candidate = detailRecord(display["storyPreview"])
+        if detailText(candidate["id"]) == headlineID { return candidate }
+        return detailRecords(display["stories"]).first { detailText($0["id"]) == headlineID } ?? [:]
+    }
+    private var snapshot: [String: Any] {
+        let partial = detailRecord(progress["snapshot"])
+        let candidate = partial.isEmpty ? detailRecord(exploration["snapshot"]) : partial
+        return detailText(detailRecord(candidate["headline"])["id"]) == headlineID ? candidate : [:]
+    }
+    private var sources: [[String: Any]] {
+        if !snapshot.isEmpty { return detailRecords(snapshot["sources"]) }
+        let headlineSources = detailRecords(preview["headlines"]).enumerated().map { index, item in
+            ["id": "report-\(index)", "title": detailText(item["title"]),
+             "url": detailText(item["googleNewsUrl"]),
+             "domain": URL(string: detailText(item["googleNewsUrl"]))?.host ?? ""]
+        }
+        if !headlineSources.isEmpty {
+            return headlineSources + detailRecords(preview["contextSources"]).enumerated().map { index, item in
+                ["id": "context-\(index)", "title": detailText(item["title"]),
+                 "url": detailText(item["url"]),
+                 "domain": URL(string: detailText(item["url"]))?.host ?? ""]
+            }
+        }
+        return detailRecords(exploration["sources"])
+    }
+    private var facts: [[String: Any]] {
+        if !snapshot.isEmpty { return detailRecords(snapshot["facts"]) }
+        return detailRecords(preview["headlines"]).enumerated().map { index, item in
+            let attribution = [detailText(item["publisher"]), detailDate(detailText(item["publishedAt"]))]
+                .filter { !$0.isEmpty }.joined(separator: " · ")
+            return ["text": [attribution, detailText(item["title"])].filter { !$0.isEmpty }.joined(separator: ": "),
+                    "sourceIds": ["report-\(index)"]]
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 22) {
+            Button { action(["type": "show_stories"]) } label: {
+                Label("All stories", systemImage: "arrow.left")
+                    .font(.subheadline.weight(.medium))
+            }
+            .foregroundStyle(detailBlue)
+            .accessibilityHint("Return to the news briefing")
+            .padding(.bottom, 2)
+
+            storyOverview
+            if !insight.isEmpty { insightSection }
+            else if detailText(research["kind"]) == "web_research" { researchSection }
+            if detailText(progress["phase"]) == "failed" && snapshot.isEmpty {
+                detailNote("More context is unavailable",
+                           "We couldn’t finish gathering more context. The initial reporting is still available.")
+                    .contentAnchor("ContextNote", id: headlineID, text: "More context is unavailable")
+            }
+            if !facts.isEmpty || !sources.isEmpty { evidenceSection }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 20)
+        .padding(.top, 20)
+        .padding(.bottom, 36)
+        .onChange(of: headlineID) { _, _ in evidenceOpen = false }
+        #if DEBUG
+        .onAppear {
+            if ProcessInfo.processInfo.arguments.contains("-openEvidence") { evidenceOpen = true }
+        }
+        #endif
+        .onReceive(NotificationCenter.default.publisher(for: Notification.Name("FlowPathOpenEvidence"))) { _ in
+            evidenceOpen = true
+        }
+    }
+
+    private var storyOverview: some View {
+        let summary = detailNonempty(snapshot["summary"]) ?? detailNonempty(exploration["summary"])
+            ?? detailNonempty(preview["summary"]) ?? detailNonempty(preview["whyItMatters"]) ?? ""
+        let metadata = snapshot.isEmpty
+            ? ["Initial reporting", detailText(headline["publisher"]), detailDate(detailText(headline["publishedAt"]))]
+            : ["Reported context", detailDate(detailText(snapshot["capturedAt"]))]
+        return VStack(alignment: .leading, spacing: 16) {
+            detailEyebrow("THE STORY", icon: "globe.americas")
+            Text(detailNonempty(headline["title"]) ?? "An idea worth exploring")
+                .font(.system(size: 29, weight: .regular, design: .serif))
+                .foregroundStyle(detailTextColor)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityAddTraits(.isHeader)
+                .contentAnchor("StoryTitle", id: headlineID, text: detailText(headline["title"]))
+            if !summary.isEmpty {
+                VStack(alignment: .leading, spacing: 8) {
+                    ForEach(Array(detailSummaryParagraphs(summary).enumerated()), id: \.offset) { index, paragraph in
+                        detailParagraph(paragraph)
+                            .contentAnchor("StoryParagraph", id: "\(headlineID)-\(index)", text: paragraph)
+                    }
+                }
+            }
+            if let why = detailNonempty(preview["whyItMatters"]), why != summary {
+                detailField("Why it matters", why)
+            }
+            Text(metadata.filter { !$0.isEmpty }.joined(separator: " · "))
+                .font(.caption).foregroundStyle(detailMuted)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(22)
+        .background(LinearGradient(colors: [Color(hex: 0x151D2D), Color(hex: 0x1A2850)],
+                                   startPoint: .bottomLeading, endPoint: .topTrailing))
+        .clipShape(RoundedRectangle(cornerRadius: 14))
+        .overlay(RoundedRectangle(cornerRadius: 14).stroke(detailBorder, lineWidth: 1))
+        .contentAnchor("storyDetail", id: headlineID, text: [detailText(headline["title"]), summary].joined(separator: " "))
+        .contentAnchor("StoryOverview", id: headlineID, text: [detailText(headline["title"]), summary].joined(separator: " "))
+    }
+
+    private var insightSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            detailEyebrow("MORE CONTEXT")
+            Text(detailNonempty(insight["title"]) ?? "Thinking it through").font(.title3.weight(.semibold)).foregroundStyle(detailTextColor)
+                .contentAnchor("InsightTitle", id: headlineID, text: detailText(insight["title"]))
+            ForEach(Array(detailSummaryParagraphs(detailText(insight["summary"])).enumerated()), id: \.offset) { index, paragraph in
+                detailParagraph(paragraph)
+                    .contentAnchor("InsightParagraph", id: "\(headlineID)-summary-\(index)", text: paragraph)
+            }
+            detailAnchoredList("", detailStrings(insight["points"]), kind: "InsightParagraph", prefix: "\(headlineID)-points")
+            detailAnchoredList("Assumptions", detailStrings(insight["assumptions"]), kind: "InsightParagraph", prefix: "\(headlineID)-assumptions")
+            detailAnchoredList("Signals to watch", detailStrings(insight["signals"]), kind: "InsightParagraph", prefix: "\(headlineID)-signals")
+            detailSources(detailRecords(research["sources"]))
+        }.frame(maxWidth: .infinity, alignment: .leading)
+            .padding(20).background(detailCard).clipShape(RoundedRectangle(cornerRadius: 13))
+            .overlay(RoundedRectangle(cornerRadius: 13).stroke(detailBorder, lineWidth: 1))
+            .contentAnchor("ConversationInsight", id: headlineID, text: [detailText(insight["title"]), detailText(insight["summary"])].joined(separator: " "))
+    }
+
+    private var researchSection: some View {
+        let researchSources = detailRecords(research["sources"])
+        return VStack(alignment: .leading, spacing: 14) {
+            detailEyebrow("MORE CONTEXT", icon: "globe.americas")
+            Text(detailNonempty(research["question"]) ?? "What the latest reporting adds")
+                .font(.title3.weight(.semibold)).foregroundStyle(detailTextColor)
+                .contentAnchor("ResearchTitle", id: headlineID, text: detailText(research["question"]))
+            if !detailText(research["researchedAt"]).isEmpty {
+                Text(detailDate(detailText(research["researchedAt"]))).font(.caption).foregroundStyle(detailMuted)
+            }
+            ForEach(Array(detailRecords(research["findings"]).enumerated()), id: \.offset) { index, fact in
+                VStack(alignment: .leading, spacing: 6) {
+                    detailParagraph(detailText(fact["text"]))
+                        .contentAnchor("ResearchParagraph", id: "\(headlineID)-finding-\(index)", text: detailText(fact["text"]))
+                    let ids = detailStrings(fact["sourceIds"])
+                    detailSources(researchSources.filter { ids.contains(detailText($0["id"])) })
+                }
+            }
+            detailAnchoredList("What this could mean", detailStrings(research["implications"]), kind: "ResearchParagraph", prefix: "\(headlineID)-implications")
+            detailAnchoredList("Still open", detailStrings(research["uncertainties"]), kind: "ResearchParagraph", prefix: "\(headlineID)-uncertainties")
+            detailSources(researchSources)
+        }.frame(maxWidth: .infinity, alignment: .leading)
+            .padding(20).background(detailCard).clipShape(RoundedRectangle(cornerRadius: 13))
+            .overlay(RoundedRectangle(cornerRadius: 13).stroke(detailBorder, lineWidth: 1))
+            .contentAnchor("ResearchUpdate", id: headlineID, text: detailText(research["question"]))
+    }
+
+    private var evidenceSection: some View {
+        DisclosureGroup(isExpanded: $evidenceOpen) {
+            VStack(alignment: .leading, spacing: 16) {
+                detailFacts(facts, sourceList: sources)
+                detailList("What remains uncertain", detailStrings(snapshot["uncertainties"]))
+                detailSources(sources)
+            }.padding(.top, 16)
+        } label: {
+            HStack {
+                Text("Reporting & sources").foregroundStyle(detailTextColor).font(.headline)
+                Spacer()
+                Text("\(sources.count) \(sources.count == 1 ? "source" : "sources")")
+                    .font(.caption).foregroundStyle(detailMuted)
+            }
+        }
+        .tint(detailBlue)
+        .padding(18)
+        .background(detailCard).clipShape(RoundedRectangle(cornerRadius: 13))
+        .overlay(RoundedRectangle(cornerRadius: 13).stroke(detailBorder, lineWidth: 1))
+        .contentAnchor("EvidencePanel", id: headlineID, expanded: evidenceOpen, text: "Reporting & sources")
+    }
+}
+
+private let detailBlue = Color(hex: 0xA6BFFF)
+private let detailAccent = Color(hex: 0x4473FF)
+private let detailBorder = Color(hex: 0x334A70)
+private let detailCard = Color(hex: 0x161F30)
+private let detailMuted = Color(hex: 0xA5B3CC)
+private let detailTextColor = Color(hex: 0xE4EAFA)
+
+private func detailRecord(_ value: Any?) -> [String: Any] { value as? [String: Any] ?? [:] }
+private func detailRecords(_ value: Any?) -> [[String: Any]] { value as? [[String: Any]] ?? [] }
+private func detailText(_ value: Any?) -> String { value as? String ?? "" }
+private func detailNonempty(_ value: Any?) -> String? {
+    let text = detailText(value).trimmingCharacters(in: .whitespacesAndNewlines)
+    return text.isEmpty ? nil : text
+}
+private func detailStrings(_ value: Any?) -> [String] { value as? [String] ?? [] }
+// Break long summaries into readable, individually observable paragraphs. This
+// keeps screen context tied to text that can fit within the visible viewport.
+private func detailSummaryParagraphs(_ text: String) -> [String] {
+    let sentences = text.split(whereSeparator: { $0 == "\n" }).map(String.init)
+    return sentences.flatMap { paragraph -> [String] in
+        let words = paragraph.split(whereSeparator: \.isWhitespace).map(String.init)
+        var result: [String] = []
+        var current = ""
+        for word in words {
+            if current.count + word.count + 1 > 230 && !current.isEmpty {
+                result.append(current)
+                current = ""
+            }
+            current += (current.isEmpty ? "" : " ") + word
+            if current.count >= 150 && word.last.map({ ".!?".contains($0) }) == true {
+                result.append(current)
+                current = ""
+            }
+        }
+        if !current.isEmpty { result.append(current) }
+        return result
+    }
+}
+private func detailDate(_ value: String) -> String {
+    guard !value.isEmpty else { return "" }
+    let parser = ISO8601DateFormatter()
+    parser.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+    let date = parser.date(from: value) ?? ISO8601DateFormatter().date(from: value)
+    guard let date else { return "" }
+    return date.formatted(date: .abbreviated, time: .shortened)
+}
+private func detailSafeURL(_ value: Any?) -> URL? {
+    guard let parts = URLComponents(string: detailText(value)), parts.scheme?.lowercased() == "https",
+          let host = parts.host, !host.isEmpty, parts.user == nil, parts.password == nil else { return nil }
+    return parts.url
+}
+private func detailEyebrow(_ text: String, icon: String? = nil) -> some View {
+    HStack(spacing: 7) {
+        if let icon { Image(systemName: icon) }
+        Text(text).tracking(1.2)
+    }.font(.caption2.weight(.medium)).foregroundStyle(detailBlue)
+}
+private func detailParagraph(_ text: String) -> some View {
+    Text(text).font(.subheadline).foregroundStyle(detailMuted)
+        .lineSpacing(5).fixedSize(horizontal: false, vertical: true)
+}
+@ViewBuilder private func detailField(_ title: String, _ text: String) -> some View {
+    if !text.isEmpty {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(title).font(.caption.weight(.semibold)).foregroundStyle(detailBlue)
+            detailParagraph(text)
+        }
+    }
+}
+@ViewBuilder private func detailList(_ title: String, _ values: [String]) -> some View {
+    if !values.isEmpty {
+        VStack(alignment: .leading, spacing: 8) {
+            if !title.isEmpty { Text(title).font(.caption.weight(.semibold)).foregroundStyle(detailBlue) }
+            ForEach(Array(values.enumerated()), id: \.offset) { _, value in
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text("•").foregroundStyle(detailBlue)
+                    detailParagraph(value)
+                }
+            }
+        }
+    }
+}
+@ViewBuilder private func detailAnchoredList(_ title: String, _ values: [String], kind: String, prefix: String) -> some View {
+    if !values.isEmpty {
+        VStack(alignment: .leading, spacing: 8) {
+            if !title.isEmpty { Text(title).font(.caption.weight(.semibold)).foregroundStyle(detailBlue) }
+            ForEach(Array(values.enumerated()), id: \.offset) { index, value in
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text("•").foregroundStyle(detailBlue)
+                    detailParagraph(value)
+                }
+                .contentAnchor(kind, id: "\(prefix)-\(index)", text: value)
+            }
+        }
+    }
+}
+@ViewBuilder private func detailFacts(_ facts: [[String: Any]], sourceList: [[String: Any]]) -> some View {
+    ForEach(Array(facts.enumerated()), id: \.offset) { _, fact in
+        VStack(alignment: .leading, spacing: 6) {
+            detailParagraph(detailText(fact["text"]))
+            let ids = detailStrings(fact["sourceIds"])
+            detailSources(sourceList.filter { ids.contains(detailText($0["id"])) })
+        }
+    }
+}
+@ViewBuilder private func detailSources(_ sources: [[String: Any]]) -> some View {
+    ForEach(Array(sources.enumerated()), id: \.offset) { _, source in
+        if let url = detailSafeURL(source["url"]) {
+            Link(destination: url) {
+                HStack(alignment: .firstTextBaseline, spacing: 5) {
+                    Text(detailNonempty(source["domain"]) ?? url.host ?? "Source")
+                    Image(systemName: "arrow.up.right").font(.caption2)
+                }.font(.caption.weight(.medium)).foregroundStyle(detailBlue)
+            }
+            .accessibilityLabel(detailNonempty(source["title"]) ?? url.host ?? "Source")
+            .contentAnchor("source", id: detailText(source["id"]), text: detailNonempty(source["domain"]) ?? url.host ?? "Source")
+        }
+    }
+}
+private func detailNote(_ title: String, _ message: String) -> some View {
+    HStack(alignment: .top, spacing: 13) {
+        RoundedRectangle(cornerRadius: 1).fill(detailAccent).frame(width: 3)
+        VStack(alignment: .leading, spacing: 8) {
+            Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(detailBlue)
+            detailParagraph(message)
+        }.frame(maxWidth: .infinity, alignment: .leading)
+    }.fixedSize(horizontal: false, vertical: true).padding(.vertical, 14).padding(.trailing, 14)
+        .background(detailCard).clipShape(RoundedRectangle(cornerRadius: 10))
+}
