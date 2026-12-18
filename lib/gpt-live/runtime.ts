@@ -169,7 +169,13 @@ export function createLiveRuntime(options: LiveRuntimeOptions) {
       if (event.type === 'session.usage.updated' || event.type === 'session.closed') {
         const seconds = record(event.usage).seconds;
         if (typeof seconds === 'number' && Number.isFinite(seconds) && seconds >= 0) usage.seconds = Math.max(usage.seconds ?? 0, seconds);
-        if (event.type === 'session.closed') { usage.finalized = true; usage.reason = typeof event.reason === 'string' ? event.reason : undefined; finish(); }
+        if (event.type === 'session.closed') {
+          const unexpected = !closing;
+          usage.finalized = true;
+          usage.reason = typeof event.reason === 'string' ? event.reason : undefined;
+          finish();
+          if (unexpected) options.onFatal('The voice connection ended unexpectedly.');
+        }
         else options.onUsage?.({ ...usage });
         return;
       }

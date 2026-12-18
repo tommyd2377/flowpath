@@ -159,9 +159,18 @@ test('duration updates are cumulative and finalization requires session.closed',
   const ending = h.live.close(); assert.equal(h.socket.readyState, 1);
   h.socket.frame({ type: 'session.closed', usage: { seconds: 21 }, reason: 'close_requested' });
   assert.deepEqual(await ending, { seconds: 21, finalized: true, reason: 'close_requested' });
+  assert.deepEqual(h.failures, []);
   assert.equal(h.socket.readyState, 3);
   const lost = harness(async () => ({ text: '' }));
   assert.equal((await lost.live.close()).finalized, false);
+});
+
+test('unexpected provider closure reports failure and retains final usage exactly once', async () => {
+  const h = harness(async () => ({ text: '' }));
+  h.socket.frame({ type: 'session.usage.updated', usage: { seconds: 8 } });
+  h.socket.frame({ type: 'session.closed', usage: { seconds: 12 }, reason: 'provider_error' });
+  assert.deepEqual(await h.live.closed, { seconds: 12, finalized: true, reason: 'provider_error' });
+  assert.deepEqual(h.failures, ['The voice connection ended unexpectedly.']);
 });
 
 test('backend executes one validated tool then a tool-free bounded continuation without retries', async () => {

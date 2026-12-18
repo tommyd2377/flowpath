@@ -1,5 +1,26 @@
 import type { ScrollArgs } from './screen-contracts';
 
+// Spoken requests to hear headlines need a substantive answer after any
+// navigation, even when the model omits continueDiscussion.
+export function wantsMoreHeadlines(transcript: string): boolean {
+  const words = transcript.toLowerCase().replace(/[’]/g, "'").replace(/[^a-z0-9' ]/g, ' ').replace(/\s+/g, ' ');
+  if (/\b(?:let me|by myself|on my own|don't|do not|stop|no more)\b/.test(words)) return false;
+  return (/^(?:more|next|other) (?:headlines|stories|articles)(?: please)?$/.test(words.trim())
+    || /\b(?:tell|give|read|say|hear|talk|what are|what's)\b/.test(words))
+    && /\b(?:more|other|next|another|couple)\b/.test(words)
+    && /\b(?:headlines|stories|articles)\b/.test(words);
+}
+
+// Reuse the same numbered-story vocabulary for questions and direct commands.
+export function storyReference(text: string) {
+  const matches = [...text.toLowerCase().matchAll(/\b(?:(?:story|article|headline) (?:number )?(#?[a-z0-9]+)|([a-z]+)(?= (?:story|article|headline)\b))\b/g)];
+  const numbers = matches.flatMap(match => {
+    const command = iphoneNavigation('open story ' + (match[1] ?? match[2]));
+    return command?.name === 'choose_story' && command.args.number ? [command.args.number] : [];
+  });
+  return numbers.length === 1 ? numbers[0] : undefined;
+}
+
 type Navigation = { name: 'show_stories' | 'return_to_story' | 'browse'; args: Record<string, never> } | { name: 'choose_story'; args: { number?: number } } | { name: 'scroll_page'; args: ScrollArgs };
 
 // Only unambiguous, standalone imperatives get the fast path. Questions about a

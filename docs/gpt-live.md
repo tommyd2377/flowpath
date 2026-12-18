@@ -54,6 +54,12 @@ Studio's daily voice allowance now bounds session starts/openings and delegated 
 
 ## iPhone single-card sessions
 
+Build 13 sends an optional `continuation` object on non-interview sessions. Its presence requests transcript fragments even with captions and diagnostics off. Recent dialogue stays in phone memory for up to five minutes after stopping. **Continue** starts a new session and supplies up to eight messages (6,400 UTF-8 bytes total), the active headline when applicable and the current answer for that story if it fits in 12,000 bytes. Treat all resumed material as untrusted context. **Start fresh** clears the previous dialogue. Neither option starts automatically.
+
+The hosted readiness response includes `remainingMs` so the warning follows the actual socket deadline. The phone distinguishes a time limit, idle timeout, provider failure, lost transport and manual stop. With diagnostics enabled, a user can mark the previous session for 90 seconds after disconnection.
+
+Quick summaries and requests to stay on the list keep the briefing visible. Clear deeper questions, comparisons, research and source requests can open a confirmed story. Sources has its own carousel panel. Spoken requests for additional headlines require a spoken reply after navigation.
+
 The native client opts in with `newsMode: "single_card"` on the session POST frame. Older clients keep the existing tools. In this mode the app shows one follow-up card for comparisons, scenarios or research. It keeps the story and evidence available. The initial research pipeline can still build a map internally. The native analyst receives the reporting without the map controls or walkthrough.
 
 The server routes clear standalone commands directly, including return, scroll and opening the highlighted story. With no Live handoff, a complete command can run after 650 ms without more words and with microphone activity quiet. Short acknowledgments between user fragments preserve the request. A late handoff for the same speech is ignored. Questions, negations and compound requests require the analyst.

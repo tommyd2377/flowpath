@@ -57,6 +57,30 @@ function confirm(h: Harness, request: ScreenRequest, view: ScreenSnapshot['view'
 }
 const turns = async () => { await flushLive(); await flushLive(); };
 
+test('spoken headline requests continue after scrolling and a problem question does not scroll again', async t => {
+  const h = await setup({ output: [liveTool('scroll_page', { direction: 'down' })], secondOutput: [liveAnswer('More headlines.')] });
+  t.after(() => h.control.close());
+  h.control.selectStory(catalog.items[0].id); await turns();
+  h.socket.user('Go back to all the articles', 'list'); await turns();
+  confirm(h, lastRequest(h), 'stories'); await turns();
+  h.socket.user('Give me more headlines', 'more'); await turns();
+  const scroll = lastRequest(h);
+  assert.equal(scroll.scroll?.direction, 'down');
+  confirm(h, scroll, 'stories'); await turns();
+  assert.equal(h.requests.length, 2, 'a spoken headline request continues after the scroll');
+  const before = h.events.filter(event => event.type === 'screen_request' && event.scroll).length;
+  h.socket.user("What's the problem?", 'problem'); await turns();
+  assert.equal(h.events.filter(event => event.type === 'screen_request' && event.scroll).length, before);
+  assert.equal(h.requests.length, 2, 'the repair response does not start another tool call');
+  assert.match(JSON.stringify(h.socket.sent), /missed your request for more headlines/i);
+  h.socket.user('scroll down', 'plain-scroll'); await turns();
+  const plain = lastRequest(h);
+  assert.equal(plain.scroll?.direction, 'down');
+  const spokenBefore = h.socket.sent.filter(event => event.type === 'session.commentary.append').length;
+  confirm(h, plain, 'stories'); await turns();
+  assert.equal(h.socket.sent.filter(event => event.type === 'session.commentary.append').length, spokenBefore);
+});
+
 test('iPhone voice returns immediately without requesting news and confirms the actual briefing', async t => {
   let catalogCalls = 0;
   const h = await setup({ overrides: { listStories: async () => { catalogCalls++; throw new Error('Should use the phone’s existing catalog'); } } });
@@ -480,6 +504,57 @@ async function highlightFirst(h: Harness) {
   assert.equal(latestView(h).spotlightStoryId, focus.focusedStoryId);
   return { request, focus };
 }
+
+test('a deeper request opens and confirms the focused story before research', async t => {
+  const question = 'Look up more about this story';
+  const h = await setup({ output: [liveTool('search_web', { question })], overrides: {
+    search: async (_installation, _question, _signal, id) => {
+      assert.equal(id, catalog.items[0].id);
+      return { kind: 'web_research', status: 'supported', question, researchedAt: new Date().toISOString(),
+        findings: [{ text: 'A finding', sourceIds: [] }], implications: [], uncertainties: [], sources: [] };
+    },
+  } });
+  t.after(() => h.control.close());
+  await highlightFirst(h);
+  h.socket.user(question); await turns();
+  assert.equal(latestView(h).view, 'exploration');
+  assert.equal(h.requests.length, 0);
+  assert.equal(confirm(h, lastRequest(h), 'exploration'), true);
+  await turns();
+  assert.equal(h.requests.length, 2);
+  assert.equal(latestView(h).research?.findings[0]?.text, 'A finding');
+  assert.ok(h.events.some(event => event.type === 'research' && event.busy && event.stage === 'searching'));
+});
+
+test('a numbered follow-up opens the requested story instead of the previous highlight', async t => {
+  const h = await setup(); t.after(() => h.control.close());
+  await highlightFirst(h);
+  h.socket.user('Go deeper on story two'); await turns();
+  assert.equal(latestView(h).headline?.id, catalog.items[1].id);
+  assert.equal(confirm(h, lastRequest(h), 'exploration'), true);
+  await turns();
+  assert.equal(h.requests.length, 1);
+});
+
+test('asking for sources opens the focused story and confirms the sources panel', async t => {
+  const h = await setup(); t.after(() => h.control.close());
+  await highlightFirst(h);
+  h.socket.user('Show me the sources'); await turns();
+  assert.equal(latestView(h).view, 'exploration');
+  assert.equal(confirm(h, lastRequest(h), 'exploration'), true); await turns();
+  const sources = lastRequest(h);
+  assert.equal(sources.scroll?.section, 'EvidencePanel');
+  assert.equal(confirm(h, sources, 'exploration', { visibleSections: ['EvidencePanel'] }), true);
+  await turns();
+  assert.equal(h.requests.length, 0);
+});
+
+test('an explicit request to stay on the list does not open a story', async t => {
+  const h = await setup({ output: [liveTool('choose_story', { storyId: catalog.items[0].id })] }); t.after(() => h.control.close());
+  await highlightFirst(h);
+  h.socket.user("Don't open this story, explain the background"); await turns();
+  assert.equal(latestView(h).view, 'stories');
+});
 
 test('a voice scroll does not change the subject of the briefing', async t => {
   const h = await setup(); t.after(() => h.control.close());

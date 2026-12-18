@@ -14,12 +14,102 @@ import { StoryCatalogRepository } from '../lib/story-catalog';
 import { claimHostedSession, serveHostedSession } from '../lib/hosted-session';
 import { createSessionService } from '../lib/session-server';
 import { createSessionTransport } from '../lib/session-transport';
+import { VoiceContinuationSchema } from '../lib/voice-continuation';
 
 // The existing CI uses Node 20; browsers and Node 24 provide this globally.
 globalThis.WebSocket ??= WebSocket as unknown as typeof globalThis.WebSocket;
 
 const offer = 'v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\n';
 const answer = () => Response.json({ session: { id: 'live_mock' }, transport: { type: 'webrtc', sdp: offer } });
+
+test('continuation accepts bounded text and rejects invalid roles, ids and UTF-8 overflow', () => {
+  assert.equal(VoiceContinuationSchema.safeParse({ history: [] }).success, true);
+  assert.equal(VoiceContinuationSchema.safeParse({ history: [{ role: 'user', text: 'hello' }], focusedStoryId: 'story_123' }).success, true);
+  assert.equal(VoiceContinuationSchema.safeParse({ history: [{ role: 'system', text: 'hello' }] }).success, false);
+  assert.equal(VoiceContinuationSchema.safeParse({ history: Array(9).fill({ role: 'user', text: 'a' }) }).success, false);
+  assert.equal(VoiceContinuationSchema.safeParse({ history: Array(3).fill({ role: 'user', text: '😀'.repeat(800) }) }).success, false);
+  assert.equal(VoiceContinuationSchema.safeParse({ history: [], focusedStoryId: 'bad!' }).success, false);
+  assert.equal(VoiceContinuationSchema.safeParse({ history: [], extra: true }).success, false);
+});
+
+test('hosted readiness reports time remaining until socket deadline', async () => {
+  class FakeSocket extends EventEmitter {
+    readyState = 1; bufferedAmount = 0; sent: Record<string, unknown>[] = [];
+    send(raw: string) { this.sent.push(JSON.parse(raw)); }
+    close() { this.emit('close'); } terminate() { this.emit('close'); } ping() {}
+  }
+  const socket = new FakeSocket();
+  const service = { GET: async () => Response.json({ ready: true }), shutdown: async () => true } as unknown as ReturnType<typeof createSessionService>;
+  const done = serveHostedSession(socket as unknown as WebSocket, { origin: 'https://flowpathapp.com', service, claim: async () => async () => {}, lifetimeMs: 60_000 });
+  socket.emit('message', Buffer.from(JSON.stringify({ id: randomUUID(), operation: 'GET', sessionId: randomUUID(), installationId: randomUUID() })), false);
+  await new Promise<void>(resolve => setImmediate(resolve));
+  const response = JSON.parse(String(socket.sent[0].body));
+  assert.equal(response.ready, true);
+  assert.ok(response.remainingMs <= 60_000 && response.remainingMs > 59_000);
+  socket.emit('close'); await done;
+});
+
+test('hosted continuation reaches provider and control and streams captions without diagnostics', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  class FakeSocket extends EventEmitter {
+    readyState = 1; bufferedAmount = 0; sent: Record<string, unknown>[] = [];
+    send(raw: string) { this.sent.push(JSON.parse(raw)); }
+    close() { this.emit('close'); } terminate() { this.emit('close'); } ping() {}
+  }
+  const socket = new FakeSocket();
+  let provider: Record<string, unknown> = {};
+  let controlContinuation: unknown;
+  const continuation = { history: [{ role: 'user' as const, text: 'What happens next?' }], focusedStoryId: 'story_123' };
+  const service = createSessionService({
+    hostedConnection: true, apiKey: () => 'fake-test-only',
+    fetch: async (input, init) => {
+      if (String(input).endsWith('/hangup')) return new Response(null, { status: 200 });
+      provider = JSON.parse(String(init?.body));
+      return answer();
+    },
+    controlFactory: options => {
+      controlContinuation = options.continuation;
+      return {
+        ready: Promise.resolve(), close: () => {}, selectStory: () => 1,
+        subscribe: listener => {
+          listener({ type: 'caption', fragment: { role: 'assistant', delta: 'A test answer', start_ms: 0, end_ms: 100 } });
+          return () => {};
+        },
+      };
+    },
+  });
+  const done = serveHostedSession(socket as unknown as WebSocket, { origin: 'http://127.0.0.1:3210', service, lifetimeMs: 60_000, claim: async () => async () => {} });
+  t.after(async () => { socket.emit('close'); await done; });
+  const sessionId = randomUUID(), installationId = randomUUID();
+  const send = (operation: string, extra: object = {}) => socket.emit('message', Buffer.from(JSON.stringify({ id: randomUUID(), operation, sessionId, installationId, ...extra })), false);
+  send('POST', { body: offer, newsMode: 'single_card', continuation });
+  await new Promise<void>(resolve => setImmediate(resolve));
+  assert.equal(socket.sent[0].status, 200);
+  assert.deepEqual(controlContinuation, continuation);
+  assert.match(JSON.stringify(provider), /What happens next/);
+  send('EVENTS');
+  await new Promise<void>(resolve => setImmediate(resolve));
+  assert.ok(socket.sent.some(frame => typeof frame.chunk === 'string' && frame.chunk.includes('A test answer')));
+  t.mock.timers.tick(60_000);
+  await done;
+  assert.ok(socket.sent.some(frame => typeof frame.chunk === 'string' && frame.chunk.includes('"reason":"session_limit"')));
+});
+
+test('hosted continuation is rejected for interviews before provider access', async () => {
+  class FakeSocket extends EventEmitter {
+    readyState = 1; bufferedAmount = 0; closeCode = 0;
+    send() {} close(code: number) { this.closeCode = code; this.emit('close'); }
+    terminate() { this.emit('close'); } ping() {}
+  }
+  const socket = new FakeSocket();
+  let called = false;
+  const service = { POST: async () => { called = true; return new Response(); }, shutdown: async () => true } as unknown as ReturnType<typeof createSessionService>;
+  const done = serveHostedSession(socket as unknown as WebSocket, { origin: 'https://flowpathapp.com', service, claim: async () => async () => {} });
+  socket.emit('message', Buffer.from(JSON.stringify({ id: randomUUID(), operation: 'POST', sessionId: randomUUID(), installationId: randomUUID(), body: offer, newsMode: 'single_card', briefing: { mode: 'interview' }, continuation: { history: [] } })), false);
+  await done;
+  assert.equal(socket.closeCode, 1008);
+  assert.equal(called, false);
+});
 
 test('hosted iPhone mode and diagnostics are forwarded only when explicitly selected', async () => {
   for (const [newsMode, diagnostics, briefing] of [

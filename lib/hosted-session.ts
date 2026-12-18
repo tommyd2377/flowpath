@@ -5,6 +5,7 @@ import type { createSessionService } from './session-server';
 import type { GenerationCacheRepository } from './atlas/server/generation-cache';
 import { SESSION_SECONDS } from './session-config';
 import { BriefingGuidanceSchema } from './briefing-guidance';
+import { VoiceContinuationSchema } from './voice-continuation';
 
 export const HOSTED_CONNECTION_MS = SESSION_SECONDS * 1000;
 const Frame = z.object({
@@ -17,8 +18,10 @@ const Frame = z.object({
   newsMode: z.literal('single_card').optional(),
   diagnostics: z.boolean().optional(),
   briefing: BriefingGuidanceSchema.optional(),
+  continuation: VoiceContinuationSchema.optional(),
   body: z.string().max(32_768).optional(),
-}).strict().refine(frame => !frame.briefing || (frame.operation === 'POST' && frame.newsMode === 'single_card'));
+}).strict().refine(frame => !frame.briefing || (frame.operation === 'POST' && frame.newsMode === 'single_card'))
+  .refine(frame => !frame.continuation || (frame.operation === 'POST' && frame.newsMode === 'single_card' && frame.briefing?.mode !== 'interview'));
 const Cancel = z.object({ cancel: z.string().uuid() }).strict();
 type Service = ReturnType<typeof createSessionService>;
 type LeaseRepository = Pick<GenerationCacheRepository, 'acquireLease' | 'releaseLease'>;
@@ -46,6 +49,8 @@ export function serveHostedSession(socket: WebSocket, options: {
   let identity: { sessionId: string; installationId: string } | undefined;
   let postStarted = false;
   let eventsStarted = false;
+  let continuity = false;
+  let eventStreamId: string | undefined;
   let closing = false;
   let release: (() => Promise<void>) | undefined;
   let startJob: Promise<void> | undefined;
@@ -57,7 +62,16 @@ export function serveHostedSession(socket: WebSocket, options: {
       socket.send(JSON.stringify(value));
     }
   };
-  const timer = setTimeout(() => { socket.close(1000, 'Session limit'); void close(); }, options.lifetimeMs ?? HOSTED_CONNECTION_MS);
+  const deadline = Date.now() + (options.lifetimeMs ?? HOSTED_CONNECTION_MS);
+  const timer = setTimeout(() => {
+    // The hosted socket can expire before the provider's later session timer.
+    if (continuity && eventStreamId) {
+      const event = { type: 'ended', message: 'This voice session reached its time limit.', reason: 'session_limit' };
+      send({ id: eventStreamId, chunk: 'data: ' + JSON.stringify(event) + '\n\n' });
+    }
+    socket.close(1000, 'Session limit');
+    void close();
+  }, options.lifetimeMs ?? HOSTED_CONNECTION_MS);
   const setupTimer = setTimeout(() => { if (!postStarted) { socket.close(1000, 'Connection expired'); void close(); } }, 35_000);
   let pong = true;
   const heartbeat = setInterval(() => {
@@ -88,6 +102,7 @@ export function serveHostedSession(socket: WebSocket, options: {
         if (postStarted) { send({ id, status: 409, body: '{"error":"This connection already started a conversation."}' }); return; }
         postStarted = true;
         clearTimeout(setupTimer);
+        continuity = !!frame.continuation;
         release = (await options.claim(frame.installationId, frame.sessionId)) ?? undefined;
         if (!release) { send({ id, status: 409, body: '{"error":"This voice session is already open. Refresh the page to start a fresh session."}' }); return; }
       }
@@ -110,10 +125,13 @@ export function serveHostedSession(socket: WebSocket, options: {
         ...(operation === 'POST' && frame.newsMode === 'single_card' && frame.briefing ? { 'x-news-briefing': JSON.stringify(frame.briefing) } : {}),
         'content-type': operation === 'POST' ? 'application/sdp' : 'application/json',
       };
-      const response = await service[operation](new Request(`${origin}/api/session`, {
+      const request = new Request(`${origin}/api/session`, {
         method, headers, signal: controller.signal,
         ...(method === 'POST' ? { body: frame.body ?? '' } : {}),
-      }));
+      });
+      const response = operation === 'POST'
+        ? await service.POST(request, frame.continuation)
+        : await service[operation](request);
       // Release admission before acknowledging a confirmed hangup, rather than
       // making the next connection race this WebSocket's close event.
       if (operation === 'DELETE' && response.ok) {
@@ -124,9 +142,19 @@ export function serveHostedSession(socket: WebSocket, options: {
         await release?.(); release = undefined;
       }
       if (operation !== 'EVENTS' || !response.ok || !response.body) {
-        send({ id, status: response.status, headers: Object.fromEntries(response.headers), body: await response.text() });
+        let body = await response.text();
+        if (operation === 'GET' && response.ok) {
+          try {
+            const value = JSON.parse(body);
+            if (value && typeof value === 'object' && !Array.isArray(value)) {
+              body = JSON.stringify({ ...value, remainingMs: Math.max(0, deadline - Date.now()) });
+            }
+          } catch { /* Preserve the service response when it is not JSON. */ }
+        }
+        send({ id, status: response.status, headers: Object.fromEntries(response.headers), body });
         return;
       }
+      eventStreamId = id;
       send({ id, status: response.status, headers: Object.fromEntries(response.headers), stream: true });
       const reader = response.body.getReader();
       const decoder = new TextDecoder();
@@ -137,7 +165,7 @@ export function serveHostedSession(socket: WebSocket, options: {
           send({ id, chunk: decoder.decode(chunk.value, { stream: true }) });
         }
         send({ id, end: true });
-      } finally { await reader.cancel().catch(() => {}); reader.releaseLock(); }
+      } finally { eventStreamId = undefined; await reader.cancel().catch(() => {}); reader.releaseLock(); }
     } catch {
       send({ id, status: 503, body: '{"error":"The hosted connection is temporarily unavailable."}' });
     }
@@ -157,7 +185,7 @@ export function serveHostedSession(socket: WebSocket, options: {
     if (seen.size >= 4096 || pending.size >= 16 || (identity && (identity.sessionId !== frame.sessionId || identity.installationId !== frame.installationId))) {
       socket.close(1008, 'Connection limit'); void close(); return;
     }
-    identity ??= frame;
+    identity ??= { sessionId: frame.sessionId, installationId: frame.installationId };
     seen.add(frame.id);
     const controller = new AbortController();
     pending.set(frame.id, controller);

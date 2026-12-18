@@ -1,6 +1,23 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { iphoneNavigation } from '../lib/iphone-navigation';
+import { iphoneNavigation, storyReference, wantsMoreHeadlines } from '../lib/iphone-navigation';
+
+test('engagement recognizes a single numbered reference and avoids guessing between stories', () => {
+  assert.equal(storyReference('Go deeper on story two'), 2);
+  assert.equal(storyReference('Research the third story'), 3);
+  assert.equal(storyReference('Show sources for headline number 12'), 12);
+  assert.equal(storyReference('Compare story 1 and story 2'), undefined);
+});
+
+test('distinguishes hearing more headlines from scrolling or asking about a problem', () => {
+  assert.equal(wantsMoreHeadlines('No, I mean, keep going. Give me more headlines'), true);
+  assert.equal(wantsMoreHeadlines('Tell me a couple other headlines'), true);
+  assert.equal(wantsMoreHeadlines('Scroll down to more headlines'), false);
+  assert.equal(wantsMoreHeadlines("What's the problem?"), false);
+  assert.equal(wantsMoreHeadlines('More headlines please'), true);
+  assert.equal(wantsMoreHeadlines("Don't read me more headlines"), false);
+  assert.equal(wantsMoreHeadlines('Let me read some other stories'), false);
+});
 
 test('distinguishes the main article, the list and independent reading', () => {
   for (const phrase of ['Okay. Please go back to the main story', 'No, I meant return to the article',
