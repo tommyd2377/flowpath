@@ -39,19 +39,24 @@ struct StoryDetail: View {
     }
     private var sources: [[String: Any]] {
         let captured = detailRecords(snapshot["sources"])
-        if !captured.isEmpty { return captured }
         let headlineSources = detailRecords(preview["headlines"]).enumerated().map { index, item in
             ["id": "report-\(index)", "title": detailText(item["title"]),
              "url": detailText(item["googleNewsUrl"]),
              "domain": URL(string: detailText(item["googleNewsUrl"]))?.host ?? ""]
         }
         if !headlineSources.isEmpty {
-            return headlineSources + detailRecords(preview["contextSources"]).enumerated().map { index, item in
+            let initial = headlineSources + detailRecords(preview["contextSources"]).enumerated().map { index, item in
                 ["id": "context-\(index)", "title": detailText(item["title"]),
                  "url": detailText(item["url"]),
                  "domain": URL(string: detailText(item["url"]))?.host ?? ""]
             }
+            let urls = Set(captured.compactMap { detailNonempty($0["url"]) })
+            return captured + initial.filter { source in
+                guard let url = detailNonempty(source["url"]) else { return false }
+                return !urls.contains(url)
+            }
         }
+        if !captured.isEmpty { return captured }
         let explored = detailRecords(exploration["sources"])
         if !explored.isEmpty { return explored }
         let url = detailNonempty(headline["googleNewsUrl"]) ?? detailNonempty(headline["url"]) ?? ""
@@ -60,6 +65,7 @@ struct StoryDetail: View {
     }
     private var facts: [[String: Any]] {
         if !snapshot.isEmpty { return detailRecords(snapshot["facts"]) }
+        if detailRecords(preview["contextSources"]).contains(where: { detailText($0["title"]) == "FairGazette" }) { return [] }
         return detailRecords(preview["headlines"]).enumerated().map { index, item in
             let attribution = [detailText(item["publisher"]), detailDate(detailText(item["publishedAt"]))]
                 .filter { !$0.isEmpty }.joined(separator: " · ")
@@ -183,6 +189,9 @@ struct StoryDetail: View {
 
     private var evidenceSection: some View {
         let storySources = sources.filter { detailSafeURL($0["url"]) != nil }
+        let providers = storySources.filter { detailText($0["id"]).hasPrefix("context-") }
+        let articles = storySources.filter { detailText($0["id"]).hasPrefix("report-") }
+        let evidence = storySources.filter { !detailText($0["id"]).hasPrefix("report-") && !detailText($0["id"]).hasPrefix("context-") }
         let researchSources = detailRecords(research["sources"]).filter { detailSafeURL($0["url"]) != nil }
         let existingURLs = Set(storySources.compactMap { detailNonempty($0["url"]) })
         let additionalSources = researchSources.filter {
@@ -194,10 +203,15 @@ struct StoryDetail: View {
             VStack(alignment: .leading, spacing: 16) {
                 detailFacts(facts, sourceList: sources)
                 detailList("What remains uncertain", detailStrings(snapshot["uncertainties"]))
-                detailSources(storySources)
+                detailSources(evidence)
                 if !additionalSources.isEmpty {
                     Text("Follow-up research").foregroundStyle(detailTextColor).font(.subheadline.weight(.semibold))
                     detailSources(additionalSources)
+                }
+                if !articles.isEmpty || !providers.isEmpty {
+                    Text("Original coverage").foregroundStyle(detailTextColor).font(.subheadline.weight(.semibold))
+                    detailSources(articles)
+                    detailSources(providers)
                 }
                 if storySources.isEmpty && additionalSources.isEmpty {
                     detailParagraph("Sources will appear here when reporting is available.")
@@ -320,13 +334,15 @@ private func detailParagraph(_ text: String) -> some View {
 @ViewBuilder private func detailSources(_ sources: [[String: Any]]) -> some View {
     ForEach(Array(sources.enumerated()), id: \.offset) { _, source in
         if let url = detailSafeURL(source["url"]) {
+            let credit = url.host == "fairgazette.com" && url.path.hasPrefix("/s/")
+            let label = credit ? "Via FairGazette" : detailNonempty(source["domain"]) ?? url.host ?? "Source"
             Link(destination: url) {
                 HStack(alignment: .firstTextBaseline, spacing: 5) {
-                    Text(detailNonempty(source["domain"]) ?? url.host ?? "Source")
+                    Text(label)
                     Image(systemName: "arrow.up.right").font(.caption2)
                 }.font(.caption.weight(.medium)).foregroundStyle(detailBlue)
             }
-            .accessibilityLabel(detailNonempty(source["title"]) ?? url.host ?? "Source")
+            .accessibilityLabel(credit ? label : detailNonempty(source["title"]) ?? url.host ?? "Source")
             .contentAnchor("source", id: detailText(source["id"]), text: detailNonempty(source["domain"]) ?? url.host ?? "Source")
         }
     }

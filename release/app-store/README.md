@@ -2,7 +2,9 @@
 
 ## Current release candidate
 
-[FlowPath News 1.0 (14)](../../ios/README.md) passed the unsigned iPhone Release build, 45 unit tests and 10 selected offline UI tests on December 18. This candidate includes opt-in support reports. [Preview the new copy, six screenshots in each size and icon proofs](en-US/preview.html). The current materials are local drafts. They still need a signed device check, Apple validation, upload and listing review.
+[FlowPath News 1.0 (15)](../../ios/README.md) uses FairGazette for the briefing. Each story’s Sources section includes the group credit and links to the original reporting. The card, hold-to-preview behavior, waveform and story carousel stay the same. The app keeps opt-in issue reports from build 14. [Preview the listing](en-US/preview.html).
+
+On December 18, Apple validated and processed the signed archive with a warning about missing WebRTC debug symbols. Build 15 is saved in the version draft with export compliance still pending. All 45 iPhone unit tests, 23 UI tests, 408 server tests and 12 selected browser tests passed. A local live check returned seven ranked stories and 124 publisher links. The Swift news model opened and closed each story using those responses. Story research returned 16 sources and a follow-up returned three findings with 12 sources and explicit gaps. Check voice with a physical phone before submission.
 
 ## Earlier releases
 
@@ -45,7 +47,7 @@ On December 13, 2026, [FlowPath News 1.0](https://appstoreconnect.apple.com/apps
 
 Compare the saved draft with the final signed build, production service and selected territories before submission. If the UI changes, recheck the selected images against [Apple's screenshot specifications](https://developer.apple.com/help/app-store-connect/reference/app-information/screenshot-specifications/). The version page flagged security assessment and generative AI filing requirements for mainland China. Review these if distributing there.
 
-The app uses third-party news reporting and links. The publisher must determine the permissions and applicable terms for the Google News feeds, publishers, source material, icons and any imagery used in the app or listing. Do not assert rights before that review. Apple's [content rights guidance](https://developer.apple.com/app-store/review/guidelines/#legal) requires authorization for protected material and third-party services.
+The proposed build 15 uses FairGazette story metadata and links to third-party news reporting. Review [FairGazette’s syndication terms](https://fairgazette.com/open-syndication), including attribution and publisher links, and confirm the treatment of spoken briefings, fallback summaries and third-party research before the Content Rights declaration. The publisher must also determine applicable rights for source material, icons and imagery. Apple’s [content rights guidance](https://developer.apple.com/app-store/review/guidelines/#legal) requires authorization for protected material and third-party services.
 
 Do not upload, submit, sign legal declarations or publish from this packet without the user's explicit authorization for those actions.
 

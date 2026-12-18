@@ -21,7 +21,7 @@ export const headlineFixture = {
   title: "Example event changes the policy debate",
   publisher: "Example News",
   publisherUrl: "https://news.example/",
-  googleNewsUrl: "https://news.google.com/rss/articles/example",
+  googleNewsUrl: "https://news.example/articles/example",
   publishedAt: "2026-08-25T12:00:00.000Z",
 } as const;
 

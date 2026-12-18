@@ -6,9 +6,9 @@ import { createFixtureStartResponse } from '../../lib/atlas/server/fixtures';
 import { emptyDisplay, type ExplorationDisplay } from '../../lib/visual-contracts';
 
 const headlines = [
-  { id: 'story-transit', title: 'City weighs a new transit plan', publisher: 'Metro Journal', publisherUrl: 'https://metro.example/', googleNewsUrl: 'https://news.google.com/rss/articles/transit', publishedAt: '2026-09-05T09:00:00Z' },
-  { id: 'story-water', title: 'Regional water talks enter a new round', publisher: 'Regional News', publisherUrl: 'https://regional.example/', googleNewsUrl: 'https://news.google.com/rss/articles/water', publishedAt: '2026-09-05T08:00:00Z' },
-  { id: 'story-energy', title: 'Energy storage project reaches a milestone', publisher: 'Energy Daily', publisherUrl: 'https://energy.example/', googleNewsUrl: 'https://news.google.com/rss/articles/energy', publishedAt: '2026-09-05T07:00:00Z' },
+  { id: 'story-transit', title: 'City weighs a new transit plan', publisher: 'Metro Journal', publisherUrl: 'https://metro.example/', googleNewsUrl: 'https://news.example/fixtures/transit', publishedAt: '2026-09-05T09:00:00Z' },
+  { id: 'story-water', title: 'Regional water talks enter a new round', publisher: 'Regional News', publisherUrl: 'https://regional.example/', googleNewsUrl: 'https://news.example/fixtures/water', publishedAt: '2026-09-05T08:00:00Z' },
+  { id: 'story-energy', title: 'Energy storage project reaches a milestone', publisher: 'Energy Daily', publisherUrl: 'https://energy.example/', googleNewsUrl: 'https://news.example/fixtures/energy', publishedAt: '2026-09-05T07:00:00Z' },
 ];
 const stories = headlines.map((headline, index) => ({ ...headline,
   summary: 'Several reports describe an important development.', whyItMatters: 'The outcome could shape public policy and institutions.',

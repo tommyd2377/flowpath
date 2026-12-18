@@ -7,7 +7,7 @@ import UniformTypeIdentifiers
 guard CommandLine.arguments.count == 3 else { fatalError("Provide capture and output directories") }
 let input = URL(fileURLWithPath: CommandLine.arguments[1])
 let review = URL(fileURLWithPath: CommandLine.arguments[2])
-let output = review.appendingPathComponent("screenshots/Build-14")
+let output = review.appendingPathComponent("screenshots/Build-15")
 let space = CGColorSpace(name: CGColorSpace.sRGB)!
 let canvas = CGRect(x: 0, y: 0, width: 1320, height: 2868)
 let mid = canvas.midX
@@ -42,7 +42,7 @@ let scenes = [
     Scene("01-briefing", "Pick a story.", "Start talking.", 91..<582, 97..<635),
     Scene("02-story", "Find out why", "it matters.", 84..<551, 92..<620),
     Scene("03-answer", "“What happens", "next?”", 84..<526, 92..<592),
-    Scene("04-sources", "Check the", "sources.", 84..<489, 92..<532),
+    Scene("04-sources", "Check the", "sources.", 84..<562, 92..<611),
     Scene("05-voices", "Choose from", "seven voices.", 49..<590, 54..<646)
 ]
 

@@ -1,5 +1,4 @@
 import { getVoiceHeadlines } from "@/lib/exploration-server";
-import { headlineFeedErrorResponse } from "@/lib/atlas/server/feed";
 import { AtlasApiError, errorResponse } from "@/lib/atlas/server/http";
 import { localRequest } from "@/lib/local-request";
 
@@ -15,7 +14,6 @@ export async function GET(request: Request) {
     return Response.json(await getVoiceHeadlines(), { headers });
   } catch (error) {
     if (error instanceof AtlasApiError) return errorResponse(error);
-    const result = headlineFeedErrorResponse(error);
-    return Response.json(result.body, { status: result.status, headers });
+    return Response.json({ ok: false, error: { code: "headlines_unavailable", message: "Headlines are temporarily unavailable.", retryable: true, callConsumed: false } }, { status: 503, headers });
   }
 }

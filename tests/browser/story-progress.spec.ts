@@ -100,6 +100,30 @@ async function openStory(page: Page) {
   await expect.poll(() => page.evaluate(() => (window as unknown as { storyProgressTest: StreamProbe }).storyProgressTest.requests)).toBe(1);
 }
 
+test('FairGazette credits and all publisher links remain available through research', async ({ page }) => {
+  const credits = [1, 2, 3, 4].map(index => ({ title: 'FairGazette', url: `https://fairgazette.com/s/example-${index}` }));
+  const reports = Array.from({ length: 20 }, (_, index) => ({
+    ...headline, id: `publisher-report-${index}`, title: 'Publisher link',
+    publisher: `Publisher ${index}`, googleNewsUrl: `https://publisher${index}.example/${'long-path-'.repeat(25)}article`,
+  }));
+  const fairStory: CuratedStory = { ...story, headlines: reports, contextSources: credits };
+  await page.route('**/api/stories', route => route.fulfill({ json: { ...catalog, items: [fairStory] } }));
+  await page.goto('/');
+  const card = page.getByRole('button', { name: new RegExp(headline.title) });
+  await expect(page.locator('a[href^="https://fairgazette.com/s/"]')).toHaveCount(0);
+  await card.click();
+  const region = page.getByRole('region', { name: 'Story exploration' });
+  await expect(region.locator('a[href^="https://fairgazette.com/s/"]').first()).toBeHidden();
+  await region.locator('.evidence-panel summary').click();
+  await expect(region.locator('.evidence-list')).not.toContainText('Publisher link');
+  for (const report of reports) await expect(region.locator(`.source-links a[href="${report.googleNewsUrl}"]`)).toHaveCount(1);
+  for (const credit of credits) await expect(region.locator(`.source-links a[href="${credit.url}"]`)).toHaveCount(1);
+  await send(page, { display: { ...mapping, storyPreview: fairStory, stories: [fairStory] }, complete: false });
+  await expect(region.locator('.evidence-panel summary')).toBeVisible();
+  for (const report of reports) await expect(region.locator(`.source-links a[href="${report.googleNewsUrl}"]`)).toHaveCount(1);
+  for (const credit of credits) await expect(region.locator(`.source-links a[href="${credit.url}"]`)).toHaveCount(1);
+});
+
 for (const reducedMotion of ['no-preference', 'reduce'] as const) {
   test(`richer reporting and streamed research precede the saved map with ${reducedMotion} motion`, async ({ page }, testInfo) => {
     await page.emulateMedia({ reducedMotion });

@@ -13,7 +13,7 @@ const sources = (value: unknown) => Array.isArray(value) ? value.flatMap(item =>
   if (!result.success) return [];
   const url = new URL(result.data.url);
   return url.protocol === 'https:' && !url.username && !url.password ? [result.data] : [];
-}).slice(0, 16) : [];
+}) : [];
 const nodes = (value: unknown) => Array.isArray(value) ? value.flatMap(item => {
   const result = PossibilityNodeSchema.safeParse(item);
   return result.success ? [result.data] : [];
@@ -54,6 +54,7 @@ export function buildExplorationProgram(display: ExplorationDisplay) {
     display.headline?.publisher || '', snapshot?.capturedAt || '',
     snapshot ? 'Reported context' : 'Initial reporting',
     display.headline?.id || 'story', focused, display.headline?.publishedAt || '']);
+  const providerSources = preview?.contextSources.filter(source => source.title === 'FairGazette' && /^https:\/\/fairgazette\.com\/s\//.test(source.url)) ?? [];
 
   if (preview?.whyItMatters && preview.whyItMatters !== preview.summary) {
     add('ContextNote', ['Why it matters', preview.whyItMatters, false], 'StorySignificance');
@@ -101,16 +102,21 @@ export function buildExplorationProgram(display: ExplorationDisplay) {
       researchStrings(research.implications, 4), researchStrings(research.uncertainties, 6), researchSources]);
   }
 
+  const providerReports = providerSources.length && preview ? preview.headlines.map((headline, index) => ({
+    id: `publisher-${index}`, title: headline.publisher || 'Publisher', url: headline.googleNewsUrl, domain: new URL(headline.googleNewsUrl).hostname,
+  })) : [];
+  const credits = providerSources.map((source, index) => ({ ...source, id: `provider-${index}`, domain: new URL(source.url).hostname }));
   if (snapshot) {
-    add('EvidencePanel', [snapshot.facts, snapshot.uncertainties, sources(snapshot.sources)]);
+    const combined = [...sources(snapshot.sources), ...sources([...providerReports, ...credits])];
+    add('EvidencePanel', [snapshot.facts, snapshot.uncertainties, combined.filter((source, index) => combined.findIndex(other => other.url === source.url) === index)]);
   } else if (preview) {
-    const reports = preview.headlines.slice(0, 6).map((headline, index) => ({
+    const reports = preview.headlines.slice(0, providerSources.length ? 90 : 6).map((headline, index) => ({
       source: { id: `report-${index}`, title: headline.title, url: headline.googleNewsUrl, domain: new URL(headline.googleNewsUrl).hostname },
       text: [headline.publisher, headline.publishedAt ? new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }).format(new Date(headline.publishedAt)) : ''].filter(Boolean).join(' · ') + `: ${headline.title}`,
     }));
     const previewSources = sources([...reports.map(report => report.source), ...preview.contextSources.map((source, index) => ({ ...source, id: `context-${index}`, domain: new URL(source.url).hostname }))]);
     const sourceIds = new Set(previewSources.map(source => source.id));
-    add('EvidencePanel', [reports.filter(report => sourceIds.has(report.source.id)).map(report => ({ text: report.text, sourceIds: [report.source.id] })), [], previewSources]);
+    add('EvidencePanel', [providerSources.length ? [] : reports.filter(report => sourceIds.has(report.source.id)).map(report => ({ text: report.text, sourceIds: [report.source.id] })), [], previewSources]);
   } else if (sources(exploration.sources).length) {
     add('EvidencePanel', [[], [], sources(exploration.sources)]);
   }

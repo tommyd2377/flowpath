@@ -1,8 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 
-import { EventSnapshotSchema, HeadlineItemSchema, MAX_ATLAS_CALLS, MAX_ATLAS_NODES, type EventSnapshot, type HeadlineItem, type PossibilityNode } from "./atlas/contracts";
-import type { HeadlinesResponse } from "./atlas/server/feed";
+import { EventSnapshotSchema, HeadlineItemSchema, HeadlinesResponseSchema, MAX_ATLAS_CALLS, MAX_ATLAS_NODES, type EventSnapshot, type HeadlineItem, type PossibilityNode } from "./atlas/contracts";
 import { getGenerationCacheRepository, GenerationCacheRepository } from "./atlas/server/generation-cache";
 import { createGenerationService, type GenerationService } from "./atlas/server/generation-service";
 import { readRegisteredGraph } from "./atlas/server/graph-registry";
@@ -25,7 +24,7 @@ const CompareArgs = z.object({ nodeIds: z.array(IdSchema).min(2).max(5).refine(i
 
 export { FIXTURE_HEADLINES } from "./story-contracts";
 
-export async function getVoiceHeadlines(): Promise<HeadlinesResponse> {
+export async function getVoiceHeadlines(): Promise<z.infer<typeof HeadlinesResponseSchema>> {
   if (process.env.VOICE_FIXTURE_MODE === "1") {
     if (process.env.NODE_ENV === "production") throw fail("fixture_mode_forbidden", "Fixture mode is unavailable in production.", 503);
     return { ok: true, items: structuredClone(FIXTURE_HEADLINES), fetchedAt: new Date().toISOString(), feedUpdatedAt: null, stale: false, warning: "Fixture mode: these headlines and analyses are simulated." };
@@ -85,7 +84,10 @@ export function createExplorationService(options: {
     parse(IdSchema, installationId);
     const stored = await repository.getVoiceStory(installationId, headlineId);
     if (!stored) return null;
-    return { headline: parse(HeadlineItemSchema, stored.headline), graphId: parse(IdSchema, stored.graphId),
+    const headline = parse(HeadlineItemSchema, stored.headline);
+    // Do not restore selections from the retired RSS provider.
+    if (new URL(headline.googleNewsUrl).hostname === "news.google.com") return null;
+    return { headline, graphId: parse(IdSchema, stored.graphId),
       focusedNodeId: parse(IdSchema.nullable(), stored.focusedNodeId),
       visitedNodeIds: parse(z.array(IdSchema).max(MAX_ATLAS_NODES), stored.visitedNodeIds),
     };
@@ -136,7 +138,9 @@ export function createExplorationService(options: {
       const story = await storyFor(installationId);
       if (!story) return emptyDisplay();
       const graph = await graphFor(installationId, story);
-      const display = { ...emptyDisplay(), headline: story.headline, view: 'exploration' as const };
+      const preview = options.headlines ? null : await getVoiceStoryById(story.headline.id);
+      const display = { ...emptyDisplay(), headline: story.headline, view: 'exploration' as const,
+        ...(preview ? { storyPreview: preview } : {}) };
       return graph ? displayResult(display, await resultFor(installationId, story, graph, true)) : display;
     },
 

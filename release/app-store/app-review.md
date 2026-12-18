@@ -1,6 +1,6 @@
 # App Review notes
 
-The December 13 App Store Connect draft used earlier notes with sign-in disabled. The notes below are a local draft for 1.0 (14). Verify them on the release candidate before updating Apple.
+The December 13 App Store Connect draft used earlier notes with sign-in disabled. The notes below are a local draft for 1.0 (15). Verify them on the release candidate before updating Apple.
 
 ## Notes for App Review
 
@@ -18,7 +18,7 @@ Verify the steps on the exact release candidate, including that a voice session 
 
 The intended guest session limit is five minutes, with a 45-second inactivity timeout. Actual provider or hosting limits can end a connection earlier. Verify both the timer and the experience after interruptions on a physical iPhone before making this claim in the submitted notes.
 
-The app uses the FlowPath backend, OpenAI for voice and AI-generated story analysis, Google News RSS for headline metadata and linked publisher websites for source reporting. Research may use OpenAI web search. Confirm the provider list, source links, geographic availability and content permissions against the release build. No login, account creation, subscriptions or in-app purchases are planned.
+The app uses the FlowPath backend, FairGazette for grouped story metadata and short summaries, OpenAI for voice and AI-generated story analysis, and linked publisher websites for source reporting. Research may use OpenAI web search. Confirm the provider list, attribution and source links, geographic availability and content permissions against the release build. No login, account creation, subscriptions or in-app purchases are planned.
 
 For review readiness, prepare a short physical-iPhone recording that launches the exact submitted build and demonstrates the consent screen, voice start and stop, interruption, story selection, answers, sources and the issue preview. This is a preparation recommendation based on the FilmPulse review experience. Apple may request different material. Keep the recording private and omit personal information.
 

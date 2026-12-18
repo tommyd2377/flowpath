@@ -96,7 +96,7 @@ export default function HeadlineGrid({ headlines, selectedHeadlineId, spotlightS
                 {summary && <span className="headline-mobile-summary"><span className="headline-context-label">The story</span><span className="headline-summary">{summary}</span></span>}
                 <span>{summary && <span className="headline-context-label">Why it matters</span>}<span className="headline-context">{context}</span></span>
               </motion.span>}
-              <small>{headline.headlines && headline.headlines.length > 1 ? `${headline.headlines.length} reports` : headline.publisher ?? 'Google News source'} · {formatDate(headline.publishedAt)}</small>
+              <small>{headline.headlines && headline.headlines.length > 1 ? `${headline.headlines.length} reports` : headline.publisher ?? 'News source'} · {formatDate(headline.publishedAt)}</small>
             </motion.button>
           ); })}
         {filling && Array.from({ length: Math.max(0, 6 - headlines.length) }, (_, index) => <div key={`pending-${index}`} className="headline-card headline-skeleton" aria-hidden="true" />)}

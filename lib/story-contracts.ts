@@ -53,7 +53,7 @@ export function toStoryHeadline(story: CuratedStory): HeadlineItem {
 }
 
 export const FIXTURE_HEADLINES: HeadlineItem[] = [
-  { id: "voice-fixture-policy", title: "Fixture: City considers a new transit plan", publisher: "Fixture News", publisherUrl: "https://news.example", googleNewsUrl: "https://news.google.com/rss/articles/fixture-policy", publishedAt: "2026-09-05T08:00:00.000Z" },
-  { id: "voice-fixture-energy", title: "Fixture: Energy researchers announce a pilot project", publisher: "Fixture Science", publisherUrl: "https://science.example", googleNewsUrl: "https://news.google.com/rss/articles/fixture-energy", publishedAt: "2026-09-05T07:00:00.000Z" },
-  { id: "voice-fixture-talks", title: "Fixture: Negotiators schedule another round of talks", publisher: "Fixture World", publisherUrl: "https://world.example", googleNewsUrl: "https://news.google.com/rss/articles/fixture-talks", publishedAt: "2026-09-05T06:00:00.000Z" },
+  { id: "voice-fixture-policy", title: "Fixture: City considers a new transit plan", publisher: "Fixture News", publisherUrl: "https://news.example", googleNewsUrl: "https://news.example/fixture-policy", publishedAt: "2026-09-05T08:00:00.000Z" },
+  { id: "voice-fixture-energy", title: "Fixture: Energy researchers announce a pilot project", publisher: "Fixture Science", publisherUrl: "https://science.example", googleNewsUrl: "https://news.example/fixture-energy", publishedAt: "2026-09-05T07:00:00.000Z" },
+  { id: "voice-fixture-talks", title: "Fixture: Negotiators schedule another round of talks", publisher: "Fixture World", publisherUrl: "https://world.example", googleNewsUrl: "https://news.example/fixture-talks", publishedAt: "2026-09-05T06:00:00.000Z" },
 ];

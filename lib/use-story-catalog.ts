@@ -58,7 +58,7 @@ export function useStoryCatalog(display: ExplorationDisplay | null, voiceActive:
     const previous = current.current;
     if (previous) {
       // An edition can include a cached feed. Its completion window still advances
-      // even if the oldest RSS retrieval time moves backward.
+      // even if the original feed retrieval time moves backward.
       const older = previous.nextRefreshAt && next.nextRefreshAt
         ? Date.parse(next.nextRefreshAt) < Date.parse(previous.nextRefreshAt)
         : Date.parse(next.briefingUpdatedAt ?? next.fetchedAt) < Date.parse(previous.briefingUpdatedAt ?? previous.fetchedAt);

@@ -19,8 +19,8 @@ export default function PrivacyPage() {
         with your selected voice, caption setting and sharing permissions. Voice previews play
         on your phone.</p>
       <p>The app sends the identifier to FlowPath when it requests the briefing, including before
-        you enable AI features. The briefing is shared across readers. FlowPath uses Google News
-        feeds and OpenAI to organize public headlines. When you explore a story, FlowPath saves
+        you enable AI features. The briefing is shared across readers. FlowPath uses FairGazette
+        story information and OpenAI to organize a briefing. When you explore a story, FlowPath saves
         the headline, selected story and paths you visit in a hosted database under your
         installation identifier so you can continue exploring.</p>
       <p>The optional voice interview uses OpenAI to process what you say. Your saved briefing

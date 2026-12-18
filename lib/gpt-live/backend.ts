@@ -10,10 +10,24 @@ export type BackendOptions = {
 };
 const record = (v: unknown): Record<string, unknown> => v && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, unknown> : {};
 
+// The complete publisher list travels to the interface. The model only needs
+// a few source leads to understand a story or carry out follow-up research.
+export function modelContext(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(modelContext);
+  if (!value || typeof value !== 'object') return value;
+  const input = value as Record<string, unknown>;
+  const isFairGazette = Array.isArray(input.contextSources) && input.contextSources.some(source =>
+    record(source).title === 'FairGazette' && typeof record(source).url === 'string'
+      && /^https:\/\/fairgazette\.com\/s\//.test(record(source).url as string));
+  return Object.fromEntries(Object.entries(input).map(([key, item]) => [
+    key, modelContext(isFairGazette && key === 'headlines' && Array.isArray(item) ? item.slice(0, 5) : item),
+  ]));
+}
+
 /** One bounded agent job. No automatic retries, parallel tools or hidden continuation. */
 export async function runLiveBackend(options: BackendOptions): Promise<{ text: string; silent?: boolean }> {
   const request = options.fetch ?? fetch;
-  const input: unknown[] = [{ role: 'user', content: JSON.stringify(options.context) }];
+  const input: unknown[] = [{ role: 'user', content: JSON.stringify(modelContext(options.context)) }];
   const maxTools = options.maxToolRounds ?? 4;
   if (!Number.isInteger(maxTools) || maxTools < 0 || maxTools > 4) throw new Error('Invalid backend tool limit.');
   for (let round = 0; round <= maxTools; round++) {
@@ -57,7 +71,7 @@ export async function runLiveBackend(options: BackendOptions): Promise<{ text: s
     options.signal.throwIfAborted();
     if (tool.silent) return { text: '', silent: true };
     if (tool.directText?.trim()) return { text: tool.directText.slice(0, 2000) };
-    input.push(...output, { type: 'function_call_output', call_id: call.call_id, output: JSON.stringify(tool.data) });
+    input.push(...output, { type: 'function_call_output', call_id: call.call_id, output: JSON.stringify(modelContext(tool.data)) });
   }
   throw new Error('The conversation backend exceeded its limit.');
 }

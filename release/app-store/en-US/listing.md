@@ -1,6 +1,6 @@
 # English (U.S.) product page
 
-Proposed copy for 1.0 (14). The [December 13 draft](../README.md#app-store-connect-draft) predates this version. [Preview the listing](preview.html) with both iPhone galleries.
+Proposed copy for 1.0 (15). The [December 13 draft](../README.md#app-store-connect-draft) predates this version. [Preview the listing](preview.html) with both iPhone galleries.
 
 ## Name
 
@@ -46,7 +46,7 @@ headlines,briefing,voice,world,politics,stories,current,events,analysis,listen,a
 | --- | --- |
 | Platform | iPhone, iOS 17 or later |
 | Version | 1.0 |
-| Build | 14 |
+| Build | 15 |
 | Primary category | News |
 | Copyright | 2026 Thomas DeVito |
 | Marketing URL | https://flowpathapp.com/ |

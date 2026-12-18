@@ -23,13 +23,13 @@ xcodebuild -project ios/FlowPathNews.xcodeproj -scheme FlowPathNews \
   -destination 'generic/platform=iOS' -configuration Release CODE_SIGNING_ALLOWED=NO build
 ```
 
-## Build 14 phone checks
+## Build 15 phone checks
 
 The separate **FlowPath News Test** build uses these command-line overrides at the end of the Xcode build command. Keep the normal app target and installed app intact.
 
 ```sh
 xcodebuild -project ios/FlowPathNews.xcodeproj -scheme FlowPathNews -configuration Release \
-  -destination 'generic/platform=iOS' CURRENT_PROJECT_VERSION=14 PRODUCT_BUNDLE_IDENTIFIER=me.thomasdevito.flowpathnews.test \
+  -destination 'generic/platform=iOS' CURRENT_PROJECT_VERSION=15 PRODUCT_BUNDLE_IDENTIFIER=me.thomasdevito.flowpathnews.test \
   'INFOPLIST_KEY_CFBundleDisplayName=FlowPath News Test' \
   SWIFT_ACTIVE_COMPILATION_CONDITIONS=FLOWPATH_DIAGNOSTICS
 ```

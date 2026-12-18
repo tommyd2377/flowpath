@@ -61,7 +61,7 @@ enum DemoEdition {
         story["whyItMatters"] = item.2
         story["scope"] = item.4
         story["headlines"] = [headline(index)]
-        story["contextSources"] = []
+        story["contextSources"] = [["title": "FairGazette", "url": "https://fairgazette.com/s/demo-story-\(index + 1)"]]
         return story
     }
     private static var metadata: [String: Any] {

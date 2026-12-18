@@ -251,14 +251,21 @@ final class NewsUITests: XCTestCase {
     }
 
     func testSourcesCarouselWithoutAnswer() {
+        let credit = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Via FairGazette")).firstMatch
+        XCTAssertFalse(credit.exists)
         app.buttons["story-1"].tap()
         let consent = app.alerts["Explore this story with AI?"]
         XCTAssertTrue(consent.waitForExistence(timeout: 5))
         consent.buttons["Allow story analysis"].tap()
         XCTAssertTrue(app.staticTexts["THE STORY"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.segmentedControls.buttons["Answer"].exists)
+        XCTAssertFalse(credit.exists)
         app.segmentedControls.buttons["Sources"].tap()
         XCTAssertTrue(app.staticTexts["Reporting & sources"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Original coverage"].waitForExistence(timeout: 5))
+        XCTAssertTrue(credit.waitForExistence(timeout: 5))
+        if !credit.isHittable { app.swipeUp() }
+        XCTAssertTrue(credit.isHittable)
         app.segmentedControls.buttons["Story"].tap()
         XCTAssertTrue(app.staticTexts["THE STORY"].waitForExistence(timeout: 5))
     }

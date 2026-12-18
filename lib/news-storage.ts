@@ -13,7 +13,11 @@ export function isHeadline(value: unknown): value is HeadlineItem {
     && typeof headline.title === 'string' && headline.title.length > 0 && headline.title.length <= 240
     && (headline.publisher === null || typeof headline.publisher === 'string')
     && (headline.publishedAt === null || (typeof headline.publishedAt === 'string' && Number.isFinite(Date.parse(headline.publishedAt))))
-    && typeof headline.googleNewsUrl === 'string';
+    && typeof headline.googleNewsUrl === 'string'
+    && (() => {
+      try { return new URL(headline.googleNewsUrl).hostname !== 'news.google.com'; }
+      catch { return false; }
+    })();
 }
 
 function load(): SavedExploration {
