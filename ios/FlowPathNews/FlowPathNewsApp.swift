@@ -116,6 +116,23 @@ private struct NewsHome: View {
                     }
                 }
                 conversationControl
+                if voice.sessionWarning && voice.active {
+                    Text("Less than 30 seconds left in this voice session.")
+                        .font(.footnote).foregroundStyle(Color.mutedNews)
+                        .padding(.bottom, 8).accessibilityIdentifier("voice-warning")
+                } else if voice.canContinue && !talking && !interviewing {
+                    HStack {
+                        if let notice = voice.endNotice {
+                            Text(notice).font(.footnote).foregroundStyle(Color.mutedNews)
+                        }
+                        Button("Start fresh") {
+                            voice.discardContinuation()
+                            toggleVoice()
+                        }
+                        .font(.subheadline.weight(.medium)).foregroundStyle(Color.newsBlue)
+                        .frame(minHeight: 44).disabled(!ready).accessibilityIdentifier("start-fresh")
+                    }.padding(.horizontal, 18)
+                }
                 if let progress = voice.searchProgress ?? model.storyProgress {
                     HStack(spacing: 8) {
                         ProgressView().controlSize(.small).tint(Color.newsBlue)
@@ -245,6 +262,7 @@ private struct NewsHome: View {
     }
 
     private func applyPreferences() {
+        voice.discardContinuation()
         offered = preferences.profile != nil
         retake = false
         model.personalize(preferences.profile)
@@ -261,6 +279,7 @@ private struct NewsHome: View {
         GeometryReader { geometry in surface(in: geometry) }
         .sheet(item: $sheet, onDismiss: {
             if launchInterview {
+                voice.discardContinuation()
                 launchInterview = false
                 interviewSaved = false
                 retake = true
@@ -301,7 +320,7 @@ private struct NewsHome: View {
             }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("OpenAI processes your microphone audio, transcripts and interview answers. For news conversations, FlowPath shares visible stories, choices, briefing order, time and depth. Starting voice also allows story analysis, including web search. The voice is AI-generated and can make mistakes. Tap again to end. You can withdraw permission in About.")
+            Text("OpenAI processes your microphone audio, transcripts and interview answers. For news conversations, FlowPath shares visible stories, choices, briefing order, time and depth. Starting voice also allows story analysis, including web search. Your phone keeps recent dialogue in memory for five minutes after a conversation and sends it again if you tap Continue. The voice is AI-generated and can make mistakes. Tap again to end. You can withdraw permission in About.")
         }
         .task {
             guard !started else { return }
@@ -358,13 +377,13 @@ private struct NewsHome: View {
         }
         .onDisappear { UIApplication.shared.isIdleTimerDisabled = false }
         .onChange(of: scenePhase) { _, phase in
-            if phase == .background { voice.stop() }
+            if phase == .background { voice.stop(reason: "background") }
         }
         .onChange(of: captions) { _, enabled in voice.setCaptions(enabled) }
-        .onChange(of: voiceConsent) { _, allowed in if !allowed { voice.stop() } }
+        .onChange(of: voiceConsent) { _, allowed in if !allowed { voice.stop(reason: "withdrawn") } }
         .onChange(of: researchConsent) { _, allowed in
             if !allowed {
-                voice.stop()
+                voice.stop(reason: "withdrawn")
                 model.cancel()
                 Task { await model.handle(["type": "show_stories"]) }
             }
@@ -446,7 +465,7 @@ private struct NewsHome: View {
                         Text(slow ? "Gathering news briefing…" : "Loading stories…")
                     }.foregroundStyle(Color.newsBlue)
                 } else if ready {
-                    Text(!revealed ? "Tap the waveform to begin" : detail ? "Tap to talk about this story" : "Tap the waveform to talk")
+                    Text(voice.canContinue ? "Continue conversation" : !revealed ? "Tap the waveform to begin" : detail ? "Tap to talk about this story" : "Tap the waveform to talk")
                         .font(.subheadline.weight(.semibold)).foregroundStyle(Color.newsBlue)
                     if !compact && !revealed {
                         Text("Ask about any headline. You can interrupt at any time.")
@@ -457,13 +476,13 @@ private struct NewsHome: View {
                     Text("Gathering context…").font(.subheadline).foregroundStyle(Color.mutedNews)
                 }
             }
-            .padding(.bottom, compact ? 12 : 22).contentShape(Rectangle())
+            .padding(.bottom, voice.canContinue ? 0 : compact ? 12 : 22).contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .disabled(voice.draft != nil || (!talking && !interviewing && !ready))
         .accessibilityIdentifier("conversation")
         .accessibilityLabel(talking ? (voice.connecting ? "Cancel connection" : interviewing ? "Cancel interview" : "End conversation") :
-                                (interviewing ? "Start voice interview" : ready ? "Start conversation" : "Conversation unavailable"))
+                                (interviewing ? "Start voice interview" : !ready ? "Conversation unavailable" : voice.canContinue ? "Continue conversation" : "Start conversation"))
         .accessibilityValue(voice.active && captions ? voice.caption : "")
     }
 
@@ -487,6 +506,9 @@ private struct NewsHome: View {
            !researchConsent {
             pendingStory = id
             return
+        }
+        if ["select_story", "show_stories", "refresh_stories"].contains(action["type"] as? String ?? "") {
+            voice.discardContinuation()
         }
         Task {
             if action["type"] as? String == "refresh_stories" { await model.load() }
@@ -546,7 +568,8 @@ private struct NewsHome: View {
         if !interview { reveal() }
         voice.start(installationID: model.installationID, voice: selected,
                     storyID: interview ? nil : model.storyID, captions: captions,
-                    briefing: interview ? ["mode": "interview", "autoSave": true] : preferences.profile?.sessionGuidance(stories: model.stories))
+                    briefing: interview ? ["mode": "interview", "autoSave": true] : preferences.profile?.sessionGuidance(stories: model.stories),
+                    display: model.display)
     }
 
     #if DEBUG

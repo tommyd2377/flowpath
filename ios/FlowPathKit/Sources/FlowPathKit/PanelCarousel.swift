@@ -1,12 +1,13 @@
 import SwiftUI
 import QuartzCore
 
-/// The two faces of Studio's rotating display remain alive during each turn.
-public struct PanelCarousel<First: View, Second: View>: View {
-    private let showSecond: Bool
+/// Keep each panel mounted so it retains its own scroll position.
+public struct PanelCarousel<First: View, Second: View, Third: View>: View {
+    private let selection: Int
     @Binding private var turning: Bool
     private let first: First
     private let second: Second
+    private let third: Third
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
     @State private var origin: Double
@@ -14,16 +15,24 @@ public struct PanelCarousel<First: View, Second: View>: View {
     @State private var startedAt: TimeInterval = 0
     @State private var settling: Task<Void, Never>?
 
-    public init(showSecond: Bool, turning: Binding<Bool>,
+    public init(selection: Int, turning: Binding<Bool>,
                 @ViewBuilder content: () -> First,
-                @ViewBuilder second: () -> Second) {
-        self.showSecond = showSecond
+                @ViewBuilder second: () -> Second,
+                @ViewBuilder third: () -> Third) {
+        self.selection = selection
         self._turning = turning
         self.first = content()
         self.second = second()
-        let initial = showSecond ? 1.0 : 0.0
+        self.third = third()
+        let initial = Double(selection)
         self._origin = State(initialValue: initial)
         self._destination = State(initialValue: initial)
+    }
+
+    public init(showSecond: Bool, turning: Binding<Bool>,
+                @ViewBuilder content: () -> First,
+                @ViewBuilder second: () -> Second) where Third == EmptyView {
+        self.init(selection: showSecond ? 1 : 0, turning: turning, content: content, second: second, third: { EmptyView() })
     }
 
     private func position(at now: TimeInterval) -> Double {
@@ -42,21 +51,23 @@ public struct PanelCarousel<First: View, Second: View>: View {
                 let center = CGPoint(x: geometry.size.width / 2, y: geometry.size.height / 2)
                 ZStack {
                     face(first, angle: -progress * 120, radius: radius,
-                         perspective: perspective, center: center, active: !showSecond)
+                         perspective: perspective, center: center, active: selection == 0)
                     face(second, angle: (1 - progress) * 120, radius: radius,
-                         perspective: perspective, center: center, active: showSecond)
+                         perspective: perspective, center: center, active: selection == 1)
+                    face(third, angle: (2 - progress) * 120, radius: radius,
+                         perspective: perspective, center: center, active: selection == 2)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .clipped()
             }
         }
-        .onChange(of: showSecond) { _, next in turn(to: next) }
+        .onChange(of: selection) { _, next in turn(to: next) }
         .onChange(of: reduceMotion) { _, reduced in
-            if reduced { turn(to: showSecond) }
+            if reduced { turn(to: selection) }
         }
         .onDisappear {
             settling?.cancel()
-            origin = showSecond ? 1 : 0
+            origin = Double(selection)
             destination = origin
             turning = false
         }
@@ -83,11 +94,13 @@ public struct PanelCarousel<First: View, Second: View>: View {
             .accessibilityHidden(!active || turning)
     }
 
-    private func turn(to next: Bool) {
+    private func turn(to next: Int) {
         let now = Date.timeIntervalSinceReferenceDate
         let current = position(at: now)
         settling?.cancel()
-        let target = next ? 1.0 : 0.0
+        // A revolution spans three faces. Turn the shorter way, including
+        // when reversing an animation or going directly from Story to Sources.
+        let target = Double(next) + ((current - Double(next)) / 3).rounded() * 3
         guard !reduceMotion, current != target else {
             origin = target
             destination = target

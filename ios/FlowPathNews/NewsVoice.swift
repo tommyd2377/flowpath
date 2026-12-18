@@ -32,6 +32,59 @@ struct StoryNarration {
     }
 
     mutating func dismiss() { target = nil; highlightedID = nil }
+
+    mutating func restore(_ id: String, revision: Int) {
+        cue(id, revision: revision)
+        highlightedID = target
+    }
+}
+
+/// Kept only in this process. The hosted session accepts at most eight messages
+/// and 6,400 bytes, including when captions are hidden or diagnostics are off.
+struct ConversationMemory {
+    private(set) var history: [[String: String]] = []
+    var focusedStoryID: String?
+
+    mutating func append(role: String, delta: String) {
+        guard role == "user" || role == "assistant", !delta.isEmpty else { return }
+        let previous = history.last?["role"] == role ? history.removeLast()["text"] ?? "" : ""
+        let text = String((previous + delta).unicodeScalars.suffix(800))
+        history.append(["role": role, "text": text])
+        while history.count > 8 || history.reduce(0, { $0 + ($1["text"]?.utf8.count ?? 0) }) > 6400 {
+            history.removeFirst()
+        }
+    }
+
+    var payload: [String: Any] {
+        var value: [String: Any] = ["history": history]
+        value["focusedStoryId"] = focusedStoryID
+        return value
+    }
+
+    func continuation(resuming: Bool, display: [String: Any]) -> [String: Any] {
+        var value = payload
+        guard resuming else { return value }
+        value["resume"] = true
+        if let id = (display["headline"] as? [String: Any])?["id"] as? String,
+           !followUpKey(display).isEmpty {
+            var answer: [String: Any] = ["storyId": id]
+            for key in ["insight", "research"] { answer[key] = display[key] as? [String: Any] }
+            if let bytes = try? JSONSerialization.data(withJSONObject: answer), bytes.count <= 12_000 {
+                value["answer"] = answer
+            }
+        }
+        return value
+    }
+
+    func keepingAnswer(in display: [String: Any], previous: [String: Any]) -> [String: Any] {
+        guard display["view"] as? String == "exploration",
+              let id = (previous["headline"] as? [String: Any])?["id"] as? String,
+              id == (display["headline"] as? [String: Any])?["id"] as? String,
+              followUpKey(display).isEmpty else { return display }
+        var result = display
+        for key in ["insight", "research"] { result[key] = previous[key] }
+        return result
+    }
 }
 
 /// News-specific presentation and story selection on the shared voice engine.
@@ -48,6 +101,11 @@ final class NewsVoice: ObservableObject {
     @Published var draft: BriefingProfile?
     @Published private(set) var speechRevision = 0
     @Published private(set) var narration = StoryNarration()
+    @Published private(set) var sessionWarning = false
+    @Published private(set) var endNotice: String?
+    @Published private var paused: ConversationMemory?
+    private var expiry: Task<Void, Never>?
+    var canContinue: Bool { paused != nil }
     var onDisplay: (([String: Any]) -> Void)?
     var onEnded: (() -> Void)?
 
@@ -60,6 +118,11 @@ final class NewsVoice: ObservableObject {
         var displayedCatalog: String?
         var inputActive = false
         var returningToBriefing = false
+        var connected = false
+        var endReason = "transport"
+        var memory = ConversationMemory()
+        var resuming = false
+        var previousDisplay: [String: Any]?
         let interview: Bool
         init(storyID: String?, interview: Bool) { desiredStoryID = storyID; self.interview = interview }
     }
@@ -80,6 +143,7 @@ final class NewsVoice: ObservableObject {
             self.connecting = connecting
             self.active = active
             if didConnect, let run = self.run {
+                run.connected = true
                 Task { [weak self, weak run] in
                     guard let self, let run, self.run === run else { return }
                     if run.interview {
@@ -87,7 +151,7 @@ final class NewsVoice: ObservableObject {
                         catch { if self.run === run { self.error = error.localizedDescription } }
                     } else if run.desiredStoryID != nil {
                         await self.selectDesiredStory(run: run, opening: true)
-                    } else {
+                    } else if !run.resuming {
                         do {
                             try await self.connection.send("ACTION", object: ["action": ["type": "start_briefing"]])
                         } catch {
@@ -119,25 +183,57 @@ final class NewsVoice: ObservableObject {
         #endif
         connection.onLevel = { [weak self] in self?.levels.send($0) }
         connection.onError = { [weak self] in self?.error = $0 }
+        connection.onSessionWarning = { [weak self] in self?.sessionWarning = true }
+        connection.onEndReason = { [weak self] in self?.run?.endReason = $0 }
         connection.onEnded = { [weak self] message in
-            guard let self else { return }
+            guard let self, let run = self.run else { return }
+            self.sessionWarning = false
             #if DEBUG || FLOWPATH_DIAGNOSTICS
-            if self.run?.interview != true {
-                SessionDiagnostics.shared.record(.session, fields: ["event": "ended", "status": message == nil ? "normal" : "interrupted"])
-                SessionDiagnostics.shared.endSession()
+            if !run.interview {
+                SessionDiagnostics.shared.record(.session, fields: ["event": "ended", "reason": run.endReason,
+                    "status": run.endReason == "user" ? "normal" : "interrupted"])
+                SessionDiagnostics.shared.preserveEndedSession()
             }
             #endif
+            if !run.interview, run.endReason != "withdrawn", run.connected || run.resuming {
+                if run.connected { run.memory.focusedStoryID = self.narration.highlightedID }
+                self.pause(run.memory, reason: run.endReason)
+            }
             self.run = nil
             self.narration = StoryNarration()
             self.searchProgress = nil
             self.busy = false
-            self.error = message
+            self.error = self.endNotice == nil ? message : nil
             self.onEnded?()
         }
         connection.onEvent = { [weak self] event in self?.receive(event) }
     }
 
-    func start(installationID: String, voice: String, storyID: String?, captions: Bool, briefing: [String: Any]? = nil) {
+    func discardContinuation() {
+        expiry?.cancel()
+        expiry = nil
+        paused = nil
+        endNotice = nil
+    }
+
+    private func pause(_ memory: ConversationMemory, reason: String) {
+        discardContinuation()
+        switch reason {
+        case "session_limit", "local_limit": endNotice = "Voice reached its time limit."
+        case "idle": endNotice = "Voice paused after 45 seconds of inactivity."
+        case "transport", "provider": endNotice = "The voice connection was interrupted."
+        default: break
+        }
+        paused = memory
+        expiry = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(300))
+            guard !Task.isCancelled else { return }
+            self?.discardContinuation()
+        }
+    }
+
+    func start(installationID: String, voice: String, storyID: String?, captions: Bool,
+               briefing: [String: Any]? = nil, display: [String: Any] = [:]) {
         guard !active, !connecting else { return }
         narration = StoryNarration()
         searchProgress = nil
@@ -146,15 +242,24 @@ final class NewsVoice: ObservableObject {
         busy = false
         let interview = briefing?["mode"] as? String == "interview"
         draft = nil
-        run = Run(storyID: storyID, interview: interview)
+        let next = Run(storyID: storyID, interview: interview)
+        if !interview, let paused {
+            next.memory = paused
+            next.resuming = true
+            if storyID != nil { next.previousDisplay = display }
+        }
+        discardContinuation()
+        run = next
         #if DEBUG || FLOWPATH_DIAGNOSTICS
         let diagnostics = !interview && SessionDiagnostics.shared.enabled
+        SessionDiagnostics.shared.beginSession()
         if !interview { SessionDiagnostics.shared.record(.session, fields: ["event": "connecting", "storyId": storyID ?? "briefing"]) }
         #else
         let diagnostics = false
         #endif
         connection.start(installationID: installationID, voice: voice, captions: captions,
-                         newsMode: "single_card", diagnostics: diagnostics, briefing: briefing)
+                         newsMode: "single_card", diagnostics: diagnostics, briefing: briefing,
+                         continuation: interview ? nil : next.memory.continuation(resuming: next.resuming, display: display))
     }
 
     func dismissNarration() {
@@ -168,7 +273,11 @@ final class NewsVoice: ObservableObject {
     }
     #endif
 
-    func stop() { dismissNarration(); searchProgress = nil; connection.stop() }
+    func stop(reason: String = "user") {
+        searchProgress = nil
+        connection.stop(reason: reason)
+        if reason == "withdrawn" { discardContinuation() }
+    }
     func setCaptions(_ enabled: Bool) { connection.setCaptions(enabled) }
 
     func action(_ action: [String: Any]) {
@@ -261,6 +370,10 @@ final class NewsVoice: ObservableObject {
 
     private func receive(_ event: [String: Any]) {
         guard let run, let type = event["type"] as? String else { return }
+        if type == "caption", !run.interview, let fragment = event["fragment"] as? [String: Any],
+           let role = fragment["role"] as? String, let delta = fragment["delta"] as? String {
+            run.memory.append(role: role, delta: delta)
+        }
         #if DEBUG || FLOWPATH_DIAGNOSTICS
         let recorder = SessionDiagnostics.shared
         if recorder.enabled && !run.interview {
@@ -313,7 +426,7 @@ final class NewsVoice: ObservableObject {
                 error = String(message.prefix(300))
             }
         case "display":
-            if let display = event["display"] as? [String: Any] {
+            if var display = event["display"] as? [String: Any] {
                 let isList = display["view"] as? String == "stories"
                 if run.returningToBriefing && !isList || !run.returningToBriefing && run.desiredStoryID != run.selectedStoryID {
                     #if DEBUG || FLOWPATH_DIAGNOSTICS
@@ -322,9 +435,20 @@ final class NewsVoice: ObservableObject {
                     return
                 }
                 if isList { run.returningToBriefing = false; run.desiredStoryID = run.selectedStoryID }
+                if let previous = run.previousDisplay {
+                    if isList || !followUpKey(display).isEmpty || run.desiredStoryID != (previous["headline"] as? [String: Any])?["id"] as? String {
+                        run.previousDisplay = nil
+                    } else {
+                        display = run.memory.keepingAnswer(in: display, previous: previous)
+                    }
+                }
                 run.displayedContext = contextKeyForDisplay(display)
                 run.displayedCatalog = display["storyCatalogId"] as? String
                 narration.cue(isList ? display["spotlightStoryId"] as? String : nil, revision: run.lastRevision)
+                if let focus = run.memory.focusedStoryID, isList, display["spotlightStoryId"] as? String == focus {
+                    narration.restore(focus, revision: run.lastRevision)
+                }
+                run.memory.focusedStoryID = nil
                 onDisplay?(display)
             }
         case "story":

@@ -4,6 +4,41 @@ import XCTest
 @testable import FlowPathKit
 
 final class StoryNarrationTests: XCTestCase {
+    func testConversationHistoryMergesFragmentsAndBoundsUTF8AndRoles() {
+        var memory = ConversationMemory()
+        memory.append(role: "system", delta: "untrusted")
+        memory.append(role: "user", delta: "Tell")
+        memory.append(role: "user", delta: " me more")
+        XCTAssertEqual(memory.history, [["role": "user", "text": "Tell me more"]])
+        for i in 0..<12 { memory.append(role: i.isMultiple(of: 2) ? "assistant" : "user", delta: String(i)) }
+        XCTAssertEqual(memory.history.count, 8)
+        XCTAssertEqual(memory.history.first?["text"], "4")
+        for role in ["assistant", "user", "assistant"] {
+            memory.append(role: role, delta: String(repeating: "🌎", count: 1000))
+        }
+        XCTAssertEqual(memory.history.count, 2)
+        XCTAssertEqual(memory.history.last?["text"]?.utf8.count, 3200)
+        XCTAssertTrue(JSONSerialization.isValidJSONObject(memory.payload))
+        XCTAssertTrue(ConversationMemory().history.isEmpty)
+    }
+
+    func testResumeOnlyRestoresAnAnswerForTheSameStoryUntilNewResults() {
+        let memory = ConversationMemory()
+        let previous: [String: Any] = ["headline": ["id": "one"], "insight": ["summary": "Prior"]]
+        var state: [String: Any] = ["view": "exploration", "headline": ["id": "two"]]
+        XCTAssertNil(memory.keepingAnswer(in: state, previous: previous)["insight"])
+        state["headline"] = ["id": "one"]
+        XCTAssertEqual((memory.keepingAnswer(in: state, previous: previous)["insight"] as? [String: String])?["summary"], "Prior")
+        state["insight"] = ["summary": "Updated"]
+        XCTAssertEqual((memory.keepingAnswer(in: state, previous: previous)["insight"] as? [String: String])?["summary"], "Updated")
+        XCTAssertNil(memory.continuation(resuming: false, display: state)["answer"])
+        let answer = memory.continuation(resuming: true, display: state)["answer"] as? [String: Any]
+        XCTAssertEqual(answer?["storyId"] as? String, "one")
+        XCTAssertEqual((answer?["insight"] as? [String: String])?["summary"], "Updated")
+        state["insight"] = ["summary": String(repeating: "🌎", count: 3001)]
+        XCTAssertNil(memory.continuation(resuming: true, display: state)["answer"])
+    }
+
     func testSearchWithNoCitedFiguresStillShowsTheFinalExplanation() {
         var research: [String: Any] = ["kind": "web_research", "findings": []]
         XCTAssertTrue(followUpKey(["view": "exploration", "research": research]).isEmpty)
@@ -133,6 +168,20 @@ final class WaveformMotionTests: XCTestCase {
 
 @MainActor
 final class VoiceSocketTests: XCTestCase {
+    func testWarningUsesServerDeadlineAndIncludesSetupTime() {
+        XCTAssertEqual(VoiceConnection.warningDelay(remainingMs: 270_000, fallbackSeconds: 300, elapsedSeconds: 12), 228)
+        XCTAssertEqual(VoiceConnection.warningDelay(remainingMs: 20_000, fallbackSeconds: 300, elapsedSeconds: 4), 0)
+        XCTAssertEqual(VoiceConnection.warningDelay(remainingMs: nil, fallbackSeconds: 300, elapsedSeconds: 5), 265)
+        XCTAssertEqual(VoiceConnection.warningDelay(remainingMs: .nan, fallbackSeconds: 300, elapsedSeconds: 5), 265)
+    }
+
+    func testServerEndReasonAcceptsKnownReasonsAndRejectsUnknownValues() {
+        XCTAssertEqual(VoiceConnection.serverEndReason("idle"), "idle")
+        XCTAssertEqual(VoiceConnection.serverEndReason("session_limit"), "session_limit")
+        XCTAssertEqual(VoiceConnection.serverEndReason("provider"), "provider")
+        XCTAssertEqual(VoiceConnection.serverEndReason("unexpected data"), "server")
+        XCTAssertEqual(VoiceConnection.serverEndReason(nil), "server")
+    }
     private final class Transport: VoiceWebSocket {
         private let inbox = AsyncStream<URLSessionWebSocketTask.Message>.makeStream()
         private var streamID = ""
@@ -206,6 +255,21 @@ final class VoiceSocketTests: XCTestCase {
         let briefing = try XCTUnwrap(transport.lastStart["briefing"] as? [String: Any])
         XCTAssertEqual(briefing["mode"] as? String, "interview")
         XCTAssertEqual(briefing["autoSave"] as? Bool, true)
+        XCTAssertNil(transport.lastStart["diagnostics"])
+        XCTAssertNil(transport.lastStart["continuation"])
+    }
+
+    func testResumeSendsOnlyTheBoundedHistoryWithoutDiagnostics() async throws {
+        let transport = Transport()
+        let socket = try await open(transport)
+        defer { socket.close() }
+        var memory = ConversationMemory()
+        memory.focusedStoryID = "story_123"
+        memory.append(role: "user", delta: "Tell me more")
+        _ = try await socket.request("POST", body: "fixture", newsMode: "single_card", continuation: memory.payload)
+        let sent = try XCTUnwrap(transport.lastStart["continuation"] as? [String: Any])
+        XCTAssertEqual(sent["history"] as? [[String: String]], memory.history)
+        XCTAssertEqual(sent["focusedStoryId"] as? String, memory.focusedStoryID)
         XCTAssertNil(transport.lastStart["diagnostics"])
     }
 
@@ -481,6 +545,41 @@ final class SessionDiagnosticsTests: XCTestCase {
         FileManager.default.temporaryDirectory.appendingPathComponent("flowpath-diagnostic-test-\(UUID().uuidString)", isDirectory: true)
     }
 
+    func testMarkAfterDisconnectAndClearBeforeNextSession() throws {
+        let directory = folder()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        var clock = Date(timeIntervalSince1970: 1_700_000_000)
+        let recorder = SessionDiagnostics(folderOverride: directory, now: { clock })
+        recorder.enabled = true
+        recorder.record(.userSpeech, fields: ["transcript": "prior session"])
+        clock.addTimeInterval(80)
+        recorder.record(.session, fields: ["event": "ended", "reason": "session limit"])
+        recorder.preserveEndedSession()
+        clock.addTimeInterval(20)
+        recorder.markIssue()
+        XCTAssertEqual(recorder.reports.count, 1)
+        XCTAssertTrue(recorder.reports[0].text(includeConversation: true).contains("reason=session limit"))
+        recorder.beginSession()
+        recorder.markIssue()
+        XCTAssertEqual(recorder.reports.count, 2)
+        XCTAssertTrue(recorder.reports[0].text(includeConversation: true).contains("prior session"))
+        clock.addTimeInterval(1)
+        recorder.record(.userSpeech, fields: ["transcript": "new session"])
+        recorder.preserveEndedSession()
+        recorder.record(.screen, fields: ["view": "post-end"])
+        recorder.markIssue()
+        XCTAssertEqual(recorder.reports.count, 3)
+        XCTAssertFalse(recorder.reports[0].text(includeConversation: true).contains("post-end"))
+        XCTAssertFalse(recorder.reports[0].text(includeConversation: true).contains("prior session"))
+        clock.addTimeInterval(90)
+        recorder.markIssue()
+        XCTAssertEqual(recorder.reports.count, 3)
+        recorder.enabled = false
+        recorder.enabled = true
+        recorder.markIssue()
+        XCTAssertEqual(recorder.reports.count, 3)
+    }
+
     func testReportRedactsConversationAndCoalescesSpeech() {
         let timestamp = Date(timeIntervalSince1970: 1_700_000_000.123)
         let entries = [
@@ -561,6 +660,8 @@ final class SessionDiagnosticsTests: XCTestCase {
         XCTAssertTrue(text.contains("view=new"))
         for _ in 0..<14 {
             clock.addTimeInterval(1)
+            recorder.beginSession()
+            recorder.record(.session, fields: ["event": "connecting"])
             recorder.markIssue()
             recorder.endSession()
         }

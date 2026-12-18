@@ -56,15 +56,19 @@ struct NewsViewport<Content: View>: View {
     @State private var briefingAnchors: [ContentAnchor] = []
     @State private var storyAnchors: [ContentAnchor] = []
     @State private var answerAnchors: [ContentAnchor] = []
+    @State private var sourcesAnchors: [ContentAnchor] = []
     @State private var showAnswer = false
+    @State private var showSources = false
     @State private var turning = false
+    private var panel: Int { showSources ? 2 : (showAnswer ? 1 : 0) }
     private var readingStory: Bool { latestDisplay["view"] as? String == "exploration" }
-    private var anchors: [ContentAnchor] { readingStory ? (showAnswer ? answerAnchors : storyAnchors) : briefingAnchors }
-    private var scrollView: UIScrollView? { readingStory ? (showAnswer ? answerScrollView : storyScrollView) : briefingScrollView }
+    private var anchors: [ContentAnchor] { readingStory ? (showSources ? sourcesAnchors : (showAnswer ? answerAnchors : storyAnchors)) : briefingAnchors }
+    private var scrollView: UIScrollView? { readingStory ? (showSources ? sourcesScrollView : (showAnswer ? answerScrollView : storyScrollView)) : briefingScrollView }
     @State private var size: CGSize = .zero
     @State private var briefingScrollView: UIScrollView?
     @State private var storyScrollView: UIScrollView?
     @State private var answerScrollView: UIScrollView?
+    @State private var sourcesScrollView: UIScrollView?
     @State private var sequence = 0
     @State private var lastObservation = ""
     @State private var lastRequestID = ""
@@ -109,7 +113,7 @@ struct NewsViewport<Content: View>: View {
         let sections = anchors.filter { newsSections.contains($0.kind) }
         // The other face is reachable by voice, but none of its text is visible.
         let available = !readingStory ? ["stories"] : newsSections.filter { kind in
-            storyAnchors.contains { $0.kind == kind } || answerAnchors.contains { $0.kind == kind }
+            storyAnchors.contains { $0.kind == kind } || answerAnchors.contains { $0.kind == kind } || sourcesAnchors.contains { $0.kind == kind }
         }
         let visibleSections = sections.filter { isVisible($0) }
         let view = (latestDisplay["view"] as? String) == "exploration" ? "exploration" : "stories"
@@ -274,11 +278,13 @@ struct NewsViewport<Content: View>: View {
         guard expectedContext == contextKey else { emit(id, outcome: "view_changed"); return }
         guard latestSceneActive else { emit(id, outcome: "hidden"); return }
         if let scroll = command["scroll"] as? [String: Any], scroll["direction"] as? String == "section",
-           let target = scroll["section"] as? String, !followUpKey(latestDisplay).isEmpty {
+           let target = scroll["section"] as? String {
+            let sources = target == "EvidencePanel"
             let next = ["ConversationInsight", "ResearchUpdate"].contains(target)
-            if (next || ["StoryOverview", "EvidencePanel", "ContextNote"].contains(target)), next != showAnswer {
+            if (next || sources || ["StoryOverview", "ContextNote"].contains(target)), (sources != showSources || (!sources && next != showAnswer)) {
                 guard startingTouch == touchRevision else { emit(id, outcome: "interrupted"); return }
-                showAnswer = next
+                showSources = sources
+                if !sources { showAnswer = next }
                 // Give the carousel time to start its turn before checking the new face.
                 try? await Task.sleep(for: .milliseconds(80))
             }
@@ -370,7 +376,7 @@ struct NewsViewport<Content: View>: View {
                     guard latestSceneActive else { emit(id, outcome: "hidden"); return }
                     guard expectedContext == contextKey, contextKey == contextKeyForDisplay(display) else { emit(id, outcome: "view_changed"); return }
                     guard startingTouch == touchRevision else { emit(id, outcome: "interrupted"); return }
-                    let expected = showAnswer ? ["ConversationInsight", "ResearchUpdate"] : ["StoryOverview"]
+                    let expected = showSources ? ["EvidencePanel"] : (showAnswer ? ["ConversationInsight", "ResearchUpdate"] : ["StoryOverview"])
                     if let storyID, anchors.contains(where: { expected.contains($0.kind) && $0.id == storyID && isVisible($0) }) {
                         emit(id, outcome: "ok"); return
                     }
@@ -379,13 +385,6 @@ struct NewsViewport<Content: View>: View {
                 emit(id, outcome: "section_unavailable"); return
             }
             emit(id, outcome: "ok"); return
-        }
-        if direction == "section", spec["section"] as? String == "EvidencePanel" {
-            NotificationCenter.default.post(name: Notification.Name("FlowPathOpenEvidence"), object: nil)
-            try? await Task.sleep(for: .milliseconds(100))
-            guard !Task.isCancelled else { return }
-            guard expectedContext == contextKey else { emit(id, outcome: "view_changed"); return }
-            guard startingTouch == touchRevision else { emit(id, outcome: "interrupted"); return }
         }
         if ["down", "up", "top", "bottom"].contains(direction) {
             guard let scrollView, scrollView.bounds.height > 0 else {
@@ -454,7 +453,7 @@ struct NewsViewport<Content: View>: View {
         // The new face can finish animating before SwiftUI delivers its layout.
         // Wait for this article's measurements, never those of a previous face.
         if direction == "section", let section = spec["section"] as? String,
-           ["StoryOverview", "ConversationInsight", "ResearchUpdate"].contains(section),
+           ["StoryOverview", "ConversationInsight", "ResearchUpdate", "EvidencePanel"].contains(section),
            let storyID = NewsNavigationState(latestDisplay).storyID {
             for _ in 0..<20 {
                 guard !Task.isCancelled, id == lastRequestID else { return }
@@ -488,13 +487,13 @@ struct NewsViewport<Content: View>: View {
         emit(id, outcome: current.map { isVisible($0) } == true ? "ok" : "interrupted")
     }
 
-    private func page(_ answer: Bool, briefing: Bool = false, using proxy: ScrollViewProxy) -> some View {
-        let owner = briefing ? $briefingScrollView : (answer ? $answerScrollView : $storyScrollView)
+    private func page(_ answer: Bool, briefing: Bool = false, sources: Bool = false, using proxy: ScrollViewProxy) -> some View {
+        let owner = briefing ? $briefingScrollView : (sources ? $sourcesScrollView : (answer ? $answerScrollView : $storyScrollView))
         return ScrollView {
             VStack(spacing: 0) {
-                Color.clear.frame(height: 1).contentAnchor("_top", id: answer ? "answer-top" : "top")
-                content(answer)
-                Color.clear.frame(height: 1).contentAnchor("_bottom", id: answer ? "answer-bottom" : "bottom")
+                Color.clear.frame(height: 1).contentAnchor("_top", id: sources ? "sources-top" : (answer ? "answer-top" : "top"))
+                content(answer).environment(\.sourcesPage, sources)
+                Color.clear.frame(height: 1).contentAnchor("_bottom", id: sources ? "sources-bottom" : (answer ? "answer-bottom" : "bottom"))
             }
             .background(ScrollViewAccessor(scrollView: owner)
                 .frame(width: 0, height: 0))
@@ -510,37 +509,53 @@ struct NewsViewport<Content: View>: View {
             // The outgoing list can still publish measurements after the article
             // mounts. Never let it replace the Story face's geometry, or vice versa.
             if briefing { briefingAnchors = value }
+            else if sources { sourcesAnchors = value }
             else if answer { answerAnchors = value }
             else { storyAnchors = value }
             #if DEBUG
-            if showAnswer == answer { showDebugSectionIfAvailable(using: proxy) }
+            if showSources == sources && (sources || showAnswer == answer) { showDebugSectionIfAvailable(using: proxy) }
             #endif
         }
     }
 
+    private var backControl: some View {
+        Button(action: onBack) {
+            Label("All stories", systemImage: "arrow.left")
+                .font(.subheadline.weight(.medium))
+                .frame(minHeight: 44)
+        }
+        .foregroundStyle(Color.newsBlue)
+        .accessibilityHint("Return to the news briefing")
+    }
+
+    private func panelPicker(hasAnswer: Bool) -> some View {
+        Picker("Story view", selection: Binding(get: { panel }, set: { next in
+            touchRevision += 1
+            cancelAutomaticScroll()
+            showSources = next == 2
+            if next != 2 { showAnswer = next == 1 }
+        })) {
+            Text("Story").tag(0)
+            if hasAnswer { Text("Answer").tag(1) }
+            Text("Sources").tag(2)
+        }
+        .pickerStyle(.segmented)
+        .frame(minHeight: 44)
+    }
+
     private func storyControls(hasAnswer: Bool) -> some View {
-        HStack {
-            Button(action: onBack) {
-                Label("All stories", systemImage: "arrow.left")
-                    .font(.subheadline.weight(.medium))
-                    .frame(minHeight: 44)
-            }
-            .foregroundStyle(Color.newsBlue)
-            .accessibilityHint("Return to the news briefing")
-            Spacer()
-            if hasAnswer {
-                Picker("Story view", selection: Binding(get: { showAnswer }, set: { next in
-                    touchRevision += 1
-                    cancelAutomaticScroll()
-                    showAnswer = next
-                })) {
-                    Text("Story").tag(false)
-                    Text("Answer").tag(true)
-                }
-                .pickerStyle(.segmented)
-                .frame(maxWidth: 180)
+        ViewThatFits(in: .horizontal) {
+            HStack {
+                backControl.fixedSize()
+                Spacer(minLength: 12)
+                panelPicker(hasAnswer: hasAnswer).frame(width: 225)
+            }.fixedSize(horizontal: true, vertical: false)
+            VStack(alignment: .leading, spacing: 0) {
+                backControl
+                panelPicker(hasAnswer: hasAnswer)
             }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 20)
     }
 
@@ -551,7 +566,7 @@ struct NewsViewport<Content: View>: View {
             if detail { storyControls(hasAnswer: !key.isEmpty) }
             viewport(detail: detail, key: key)
                 // Extend the carousel's measured bounds through the home indicator.
-                // Both faces have bottom padding for their final link.
+                // All panels have bottom padding for their final link.
                 .ignoresSafeArea(.container, edges: detail ? .bottom : [])
         }
     }
@@ -561,10 +576,12 @@ struct NewsViewport<Content: View>: View {
             ScrollViewReader { proxy in
                 ZStack {
                     if detail {
-                        PanelCarousel(showSecond: showAnswer, turning: $turning) {
+                        PanelCarousel(selection: panel, turning: $turning) {
                             page(false, using: proxy)
                         } second: {
                             if !key.isEmpty { page(true, using: proxy).id(key) }
+                        } third: {
+                            page(false, sources: true, using: proxy)
                         }
                     } else {
                         page(false, briefing: true, using: proxy)
@@ -594,6 +611,7 @@ struct NewsViewport<Content: View>: View {
                         return
                     }
                     if old.storyID != new.storyID || old.view != new.view {
+                        showSources = false
                         showSection("_top", id: "top", using: proxy)
                     }
                 }
@@ -612,7 +630,7 @@ struct NewsViewport<Content: View>: View {
                         scroll("flow:path:\(value)", using: proxy)
                     }
                 }
-                .onChange(of: key, initial: true) { _, next in
+                .onChange(of: key, initial: true) { previous, next in
                     latestDisplay = display
                     if next.isEmpty {
                         answerAnchors = []
@@ -621,6 +639,7 @@ struct NewsViewport<Content: View>: View {
                         cancelAutomaticScroll()
                     }
                     showAnswer = !next.isEmpty
+                    if !next.isEmpty && next != previous { showSources = false }
                 }
                 .task(id: observationKey) {
                     try? await Task.sleep(for: .milliseconds(200))

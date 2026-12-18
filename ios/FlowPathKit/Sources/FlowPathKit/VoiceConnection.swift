@@ -64,6 +64,8 @@ public final class VoiceConnection {
     public var onResponse: ((_ operation: String, _ status: Int) -> Void)?
     public var onError: ((String) -> Void)?
     public var onEnded: ((String?) -> Void)?
+    public var onEndReason: ((String) -> Void)?
+    public var onSessionWarning: (() -> Void)?
 
     @MainActor private final class Call {
         let socket: VoiceSocket
@@ -79,6 +81,7 @@ public final class VoiceConnection {
         var updates = VoiceActivityUpdates()
         var audioPending = false
         var expiry: Task<Void, Never>?
+        var warning: Task<Void, Never>?
         init(socket: VoiceSocket, captions: Bool) {
             self.socket = socket
             self.captionEnabled = captions
@@ -91,6 +94,7 @@ public final class VoiceConnection {
         let newsMode: String?
         let diagnostics: Bool
         let briefing: [String: Any]?
+        let continuation: [String: Any]?
     }
     private let configuration: Configuration
     private var call: Call?
@@ -102,14 +106,25 @@ public final class VoiceConnection {
 
     public init(configuration: Configuration) { self.configuration = configuration }
 
-    public func start(installationID: String, voice: String, captions: Bool, newsMode: String? = nil, diagnostics: Bool = false, briefing: [String: Any]? = nil) {
+    static func warningDelay(remainingMs: Double?, fallbackSeconds: UInt64, elapsedSeconds: Double) -> Double {
+        let fallback = Double(fallbackSeconds) * 1000
+        let remaining = remainingMs.map { $0.isFinite && $0 > 0 ? min($0, fallback) : fallback } ?? fallback
+        return max(0, remaining / 1000 - elapsedSeconds - 30)
+    }
+
+    static func serverEndReason(_ value: String?) -> String {
+        let provided = value ?? ""
+        return ["idle", "session_limit", "provider", "transport", "server"].contains(provided) ? provided : "server"
+    }
+
+    public func start(installationID: String, voice: String, captions: Bool, newsMode: String? = nil, diagnostics: Bool = false, briefing: [String: Any]? = nil, continuation: [String: Any]? = nil) {
         guard call == nil, queued == nil else { return }
         guard UUID(uuidString: installationID) != nil else {
             onError?("The voice installation could not be identified.")
             return
         }
         let next = Start(installationID: installationID.lowercased(), voice: voice, captions: captions,
-                         newsMode: newsMode, diagnostics: diagnostics, briefing: briefing)
+                         newsMode: newsMode, diagnostics: diagnostics, briefing: briefing, continuation: continuation)
         if cleanupPending {
             queued = next
             connecting = true
@@ -128,7 +143,7 @@ public final class VoiceConnection {
         call = current
         current.media.onFailure = { [weak self, weak current] message in
             guard let self, let current, self.call === current else { return }
-            self.finish(current, message: message)
+            self.finish(current, message: message, reason: "media")
         }
         current.media.onLevels = { [weak self, weak current] input, output in
             guard let self, let current, self.call === current else { return }
@@ -140,9 +155,9 @@ public final class VoiceConnection {
             self.onActivity?(state.inputActive, state.outputActive)
             self.sendAudio(call: current)
         }
-        socket.onDisconnect = { [weak self, weak current] in
+        socket.onDisconnectReason = { [weak self, weak current] reason in
             guard let self, let current, self.call === current else { return }
-            self.finish(current, message: VoiceSocketError.connection.localizedDescription)
+            self.finish(current, message: VoiceSocketError.connection.localizedDescription, reason: reason)
         }
         socket.onChunk = { [weak self, weak current] chunk in
             guard let self, let current, self.call === current else { return }
@@ -172,13 +187,16 @@ public final class VoiceConnection {
                       config["ready"] as? Bool == true else {
                     throw VoiceSocketError.response("Voice is temporarily unavailable. Please try again.")
                 }
+                let remaining = (config["remainingMs"] as? NSNumber)?.doubleValue
+                let receivedAt = ProcessInfo.processInfo.systemUptime
                 try Task.checkCancellation()
                 let offer = try await current.media.makeOffer()
                 try Task.checkCancellation()
                 guard self.call === current else { return }
                 current.requested = true
                 let answer = try await current.socket.request("POST", body: offer, voice: next.voice, captions: next.captions,
-                                                              newsMode: next.newsMode, diagnostics: next.diagnostics, briefing: next.briefing)
+                                                              newsMode: next.newsMode, diagnostics: next.diagnostics, briefing: next.briefing,
+                                                              continuation: next.continuation)
                 if (400...499).contains(answer.status) { current.requested = false }
                 try self.check(answer)
                 try Task.checkCancellation()
@@ -193,31 +211,40 @@ public final class VoiceConnection {
                 self.connecting = false
                 self.active = true
                 self.onState?(false, true)
+                current.warning = Task { [weak self, weak current] in
+                    guard let self else { return }
+                    let seconds = Self.warningDelay(remainingMs: remaining, fallbackSeconds: self.configuration.durationSeconds,
+                                                    elapsedSeconds: ProcessInfo.processInfo.systemUptime - receivedAt)
+                    try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+                    guard !Task.isCancelled, let current, self.call === current else { return }
+                    self.onSessionWarning?()
+                }
                 current.expiry = Task { [weak self, weak current] in
                     guard let self else { return }
                     try? await Task.sleep(nanoseconds: self.configuration.durationSeconds * 1_000_000_000)
                     guard !Task.isCancelled, let current, self.call === current else { return }
-                    self.finish(current, message: "This session has ended. Tap the waveform to begin again.")
+                    self.finish(current, message: "This session has ended. Tap the waveform to begin again.", reason: "local_limit")
                 }
                 if current.captionEnabled != current.captionSent { self.sendCaptions(call: current) }
             } catch is CancellationError {
                 // The stop path owns cleanup.
             } catch {
                 guard self.call === current else { return }
-                self.finish(current, message: error.localizedDescription)
+                self.finish(current, message: error.localizedDescription, reason: "startup")
             }
         }
     }
 
-    public func stop() {
+    public func stop(reason: String = "user") {
         if queued != nil {
             queued = nil
             connecting = false
             onState?(false, false)
+            onEndReason?(reason)
             onEnded?(nil)
             return
         }
-        if let current = call { finish(current, message: nil) }
+        if let current = call { finish(current, message: nil, reason: reason) }
     }
 
     public func setCaptions(_ enabled: Bool) {
@@ -323,18 +350,21 @@ public final class VoiceConnection {
                     onCaption?(caption)
                 }
             } else if type == "ended" {
-                finish(call, message: event["message"] as? String)
+                let message = event["message"] as? String
+                let reason = Self.serverEndReason(event["reason"] as? String)
+                finish(call, message: message, reason: reason)
                 return
             } else { onEvent?(event) }
         }
     }
 
-    private func finish(_ current: Call, message: String?) {
+    private func finish(_ current: Call, message: String?, reason: String = "transport") {
         guard call === current else { return }
         call = nil
         current.socket.prepareForHangup()
         startup?.cancel()
         current.expiry?.cancel()
+        current.warning?.cancel()
         current.media.stop()
         connecting = false
         active = false
@@ -343,6 +373,7 @@ public final class VoiceConnection {
         onLevel?(0)
         onCaption?("")
         onState?(false, false)
+        onEndReason?(reason)
         onEnded?(message)
         guard current.requested else {
             current.socket.close()

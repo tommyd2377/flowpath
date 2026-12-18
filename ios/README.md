@@ -23,17 +23,19 @@ xcodebuild -project ios/FlowPathNews.xcodeproj -scheme FlowPathNews \
   -destination 'generic/platform=iOS' -configuration Release CODE_SIGNING_ALLOWED=NO build
 ```
 
-## Build 12 phone checks
+## Build 13 phone checks
 
 The separate **FlowPath News Test** build uses these command-line overrides at the end of the Xcode build command. Keep the normal app target and installed app intact.
 
 ```sh
 xcodebuild -project ios/FlowPathNews.xcodeproj -scheme FlowPathNews -configuration Release \
-  -destination 'generic/platform=iOS' CURRENT_PROJECT_VERSION=12 PRODUCT_BUNDLE_IDENTIFIER=me.thomasdevito.flowpathnews.test \
+  -destination 'generic/platform=iOS' CURRENT_PROJECT_VERSION=13 PRODUCT_BUNDLE_IDENTIFIER=me.thomasdevito.flowpathnews.test \
   'INFOPLIST_KEY_CFBundleDisplayName=FlowPath News Test' \
   SWIFT_ACTIVE_COMPILATION_CONDITIONS=FLOWPATH_DIAGNOSTICS
 ```
 
+- On the briefing, try “Give me more headlines”, then ask for a quick summary. Stay on the list. With one headline highlighted, ask for a deeper comparison. Verify **Story**, **Answer** and **Sources** by swiping and by voice. Sources are also available before a follow-up.
+- End the conversation manually. Tap **Continue conversation** and ask about the last answer. Repeat with **Start fresh** to clear prior dialogue. Test the warning about 30 seconds before the hosted limit and confirm the microphone stays off until you choose to reconnect.
 - In the optional interview, skip a question and correct an answer. Agree to finish by voice or tap **Finish interview**. Check for a brief saved confirmation without a review sheet. Relaunch and check **About → Your Briefing**. Canceling a retake should keep the previous profile. You can also edit or delete it there. Manual setup and **Read without voice** work without the microphone.
 - Check that the screen stays awake during a hands-free interview or news conversation and returns to normal Auto-Lock afterward. Switching apps or locking manually should end the session.
 - Check that the wave starts near the upper third of the screen, grows with either speaker and settles between turns. With voice off, hold a headline to preview the summary, lift to dismiss it, and tap to open. A drag should still scroll. With voice on, the highlight should survive a pause and a follow-up, move to a new subject and clear on manual browsing, “let me read” or hangup.
@@ -50,7 +52,7 @@ The local test build includes diagnostics through `SWIFT_ACTIVE_COMPILATION_COND
 1. In About → Diagnostics, enable **Record diagnostics** before starting a conversation. This setting starts off on each app launch.
 2. Start inside a story. Try “scroll down” twice, “show me the sources,” then “take me back to all the articles.” Check the list, ask about the second story and open it. A drag should interrupt voice scrolling. Reaching an edge should be reported accurately.
 3. Ask “What might happen next?” and then for a comparison. A single **More context** card should update, with **Reporting & sources** still available.
-4. Tap **Mark issue** during a problem. The app saves up to 90 seconds of prior events and 10 seconds afterward, or until the conversation ends. It keeps up to 12 reports for seven days, with cleanup when the recorder refreshes. No audio or screenshots are saved.
+4. Tap **Mark issue** during a problem or use About → Diagnostics within 90 seconds of disconnecting. Look for the session end reason. The app saves up to 90 seconds of prior events and 10 seconds afterward, or until the conversation ends. It keeps up to 12 reports for seven days, with cleanup when the recorder refreshes. No audio or screenshots are saved.
 5. Open a saved report in About → Diagnostics. Match request and turn IDs to compare the phone's observations with the analyst context, tool calls, measured movement and results. Conversation text is omitted from the preview and share output unless you enable **Include conversation text**. Review before sharing. Delete reports there when done.
 6. While the voice is speaking, ask it to open the highlighted story or return to all stories. Ask a substantive follow-up about a highlighted story and check the story and follow-up card appear. A report records whether the phone received a card and any discarded display revision.
 

@@ -1,6 +1,17 @@
 import SwiftUI
 import FlowPathKit
 
+private struct SourcesPageKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+extension EnvironmentValues {
+    var sourcesPage: Bool {
+        get { self[SourcesPageKey.self] }
+        set { self[SourcesPageKey.self] = newValue }
+    }
+}
+
 // This view renders the server's fixed story and exploration vocabulary.
 // Text from the service is displayed as data, never as executable interface code.
 @MainActor
@@ -8,7 +19,7 @@ struct StoryDetail: View {
     let display: [String: Any]
     let followUp: Bool
 
-    @State private var evidenceOpen = false
+    @Environment(\.sourcesPage) private var sourcesPage
 
     private var headline: [String: Any] { detailRecord(display["headline"]) }
     private var exploration: [String: Any] { detailRecord(display["exploration"]) }
@@ -27,7 +38,8 @@ struct StoryDetail: View {
         return detailText(detailRecord(candidate["headline"])["id"]) == headlineID ? candidate : [:]
     }
     private var sources: [[String: Any]] {
-        if !snapshot.isEmpty { return detailRecords(snapshot["sources"]) }
+        let captured = detailRecords(snapshot["sources"])
+        if !captured.isEmpty { return captured }
         let headlineSources = detailRecords(preview["headlines"]).enumerated().map { index, item in
             ["id": "report-\(index)", "title": detailText(item["title"]),
              "url": detailText(item["googleNewsUrl"]),
@@ -40,7 +52,11 @@ struct StoryDetail: View {
                  "domain": URL(string: detailText(item["url"]))?.host ?? ""]
             }
         }
-        return detailRecords(exploration["sources"])
+        let explored = detailRecords(exploration["sources"])
+        if !explored.isEmpty { return explored }
+        let url = detailNonempty(headline["googleNewsUrl"]) ?? detailNonempty(headline["url"]) ?? ""
+        guard !url.isEmpty else { return [] }
+        return [["id": "headline", "title": detailText(headline["title"]), "url": url]]
     }
     private var facts: [[String: Any]] {
         if !snapshot.isEmpty { return detailRecords(snapshot["facts"]) }
@@ -54,7 +70,9 @@ struct StoryDetail: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 22) {
-            if followUp {
+            if sourcesPage {
+                evidenceSection
+            } else if followUp {
                 if !insight.isEmpty { insightSection }
                 else { researchSection }
             } else {
@@ -64,22 +82,12 @@ struct StoryDetail: View {
                                "We couldn’t finish gathering more context. The initial reporting is still available.")
                         .contentAnchor("ContextNote", id: headlineID, text: "More context is unavailable")
                 }
-                if !facts.isEmpty || !sources.isEmpty { evidenceSection }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 20)
         .padding(.top, 20)
         .padding(.bottom, 36)
-        .onChange(of: headlineID) { _, _ in evidenceOpen = false }
-        #if DEBUG
-        .onAppear {
-            if ProcessInfo.processInfo.arguments.contains("-openEvidence") { evidenceOpen = true }
-        }
-        #endif
-        .onReceive(NotificationCenter.default.publisher(for: Notification.Name("FlowPathOpenEvidence"))) { _ in
-            evidenceOpen = true
-        }
     }
 
     private var storyOverview: some View {
@@ -132,7 +140,6 @@ struct StoryDetail: View {
             detailAnchoredList("", detailStrings(insight["points"]), kind: "InsightParagraph", prefix: "\(headlineID)-points")
             detailAnchoredList("Assumptions", detailStrings(insight["assumptions"]), kind: "InsightParagraph", prefix: "\(headlineID)-assumptions")
             detailAnchoredList("Signals to watch", detailStrings(insight["signals"]), kind: "InsightParagraph", prefix: "\(headlineID)-signals")
-            detailSources(detailRecords(research["sources"]))
         }.frame(maxWidth: .infinity, alignment: .leading)
             .padding(20).background(detailCard).clipShape(RoundedRectangle(cornerRadius: 13))
             .overlay(RoundedRectangle(cornerRadius: 13).stroke(detailBorder, lineWidth: 1))
@@ -168,7 +175,6 @@ struct StoryDetail: View {
             }
             detailAnchoredList("What this could mean", detailStrings(research["implications"]), kind: "ResearchParagraph", prefix: "\(headlineID)-implications")
             detailAnchoredList("Still open", gaps, kind: "ResearchParagraph", prefix: "\(headlineID)-uncertainties")
-            detailSources(researchSources)
         }.frame(maxWidth: .infinity, alignment: .leading)
             .padding(20).background(detailCard).clipShape(RoundedRectangle(cornerRadius: 13))
             .overlay(RoundedRectangle(cornerRadius: 13).stroke(detailBorder, lineWidth: 1))
@@ -176,25 +182,33 @@ struct StoryDetail: View {
     }
 
     private var evidenceSection: some View {
-        DisclosureGroup(isExpanded: $evidenceOpen) {
+        let storySources = sources.filter { detailSafeURL($0["url"]) != nil }
+        let researchSources = detailRecords(research["sources"]).filter { detailSafeURL($0["url"]) != nil }
+        let existingURLs = Set(storySources.compactMap { detailNonempty($0["url"]) })
+        let additionalSources = researchSources.filter {
+            guard let url = detailNonempty($0["url"]) else { return false }
+            return !existingURLs.contains(url)
+        }
+        return VStack(alignment: .leading, spacing: 16) {
+            Text("Reporting & sources").foregroundStyle(detailTextColor).font(.headline)
             VStack(alignment: .leading, spacing: 16) {
                 detailFacts(facts, sourceList: sources)
                 detailList("What remains uncertain", detailStrings(snapshot["uncertainties"]))
-                detailSources(sources)
-            }.padding(.top, 16)
-        } label: {
-            HStack {
-                Text("Reporting & sources").foregroundStyle(detailTextColor).font(.headline)
-                Spacer()
-                Text("\(sources.count) \(sources.count == 1 ? "source" : "sources")")
-                    .font(.caption).foregroundStyle(detailMuted)
+                detailSources(storySources)
+                if !additionalSources.isEmpty {
+                    Text("Follow-up research").foregroundStyle(detailTextColor).font(.subheadline.weight(.semibold))
+                    detailSources(additionalSources)
+                }
+                if storySources.isEmpty && additionalSources.isEmpty {
+                    detailParagraph("Sources will appear here when reporting is available.")
+                }
             }
         }
         .tint(detailBlue)
         .padding(18)
         .background(detailCard).clipShape(RoundedRectangle(cornerRadius: 13))
         .overlay(RoundedRectangle(cornerRadius: 13).stroke(detailBorder, lineWidth: 1))
-        .contentAnchor("EvidencePanel", id: headlineID, expanded: evidenceOpen, text: "Reporting & sources")
+        .contentAnchor("EvidencePanel", id: headlineID, expanded: true, text: "Reporting & sources")
     }
 }
 

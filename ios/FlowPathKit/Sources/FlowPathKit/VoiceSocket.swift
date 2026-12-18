@@ -30,6 +30,7 @@ public final class VoiceSocket {
     private var closed = false
     public var onChunk: ((String) -> Void)?
     public var onDisconnect: (() -> Void)?
+    public var onDisconnectReason: ((String) -> Void)?
 
     public init(endpoint: URL, origin: URL, installationID: String, sessionID: String) {
         self.endpoint = endpoint
@@ -91,7 +92,8 @@ public final class VoiceSocket {
     }
 
     public func request(_ operation: String, body: String? = nil, voice: String? = nil, captions: Bool? = nil,
-                        newsMode: String? = nil, diagnostics: Bool = false, briefing: [String: Any]? = nil) async throws -> Response {
+                        newsMode: String? = nil, diagnostics: Bool = false, briefing: [String: Any]? = nil,
+                        continuation: [String: Any]? = nil) async throws -> Response {
         guard !closed else { throw VoiceSocketError.connection }
         guard ["GET", "POST", "DELETE", "STORY", "ACTION", "SCREEN", "EVENTS"].contains(operation),
               body.map({ $0.utf16.count <= 32_768 }) ?? true else { throw VoiceSocketError.connection }
@@ -107,6 +109,7 @@ public final class VoiceSocket {
             frame["newsMode"] = newsMode
             if diagnostics { frame["diagnostics"] = true }
             if let briefing { frame["briefing"] = briefing }
+            if let continuation { frame["continuation"] = continuation }
         }
         let bytes = try JSONSerialization.data(withJSONObject: frame)
         guard bytes.count <= 65_536, let text = String(data: bytes, encoding: .utf8) else {
@@ -139,6 +142,8 @@ public final class VoiceSocket {
 
     private func finish(disconnected: Bool) {
         guard !closed else { return }
+        let closeReason = (socket as? URLSessionWebSocketTask)?.closeReason
+            .flatMap { String(data: $0, encoding: .utf8) }
         closed = true
         receiver?.cancel()
         socket?.cancel(with: .normalClosure, reason: nil)
@@ -147,7 +152,10 @@ public final class VoiceSocket {
         let waits = pending.values
         pending.removeAll()
         for wait in waits { wait.resume(throwing: VoiceSocketError.connection) }
-        if disconnected { onDisconnect?() }
+        if disconnected {
+            onDisconnectReason?(closeReason == "Session limit" ? "session_limit" : "transport")
+            onDisconnect?()
+        }
     }
 }
 

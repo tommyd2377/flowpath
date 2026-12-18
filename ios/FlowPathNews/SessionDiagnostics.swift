@@ -81,6 +81,10 @@ final class SessionDiagnostics: ObservableObject {
     private var recent: [DiagnosticEntry] = []
     private var pending: [UUID: Pending] = [:]
     private var timers: [UUID: Task<Void, Never>] = [:]
+    private var tailTimer: Task<Void, Never>?
+    private var sessionEndedAt: Date?
+    private var endedRecent: [DiagnosticEntry] = []
+    private var endedSavedAt: Date?
     private let retention: TimeInterval = 7 * 24 * 60 * 60
     private let fileManager = FileManager.default
     private let folderOverride: URL?
@@ -94,7 +98,7 @@ final class SessionDiagnostics: ObservableObject {
     }
 
     func record(_ kind: DiagnosticKind, fields: [String: String] = [:]) {
-        guard enabled else { return }
+        guard enabled, sessionEndedAt == nil else { return }
         let now = now()
         let cleaned = fields.reduce(into: [String: String]()) { result, item in
             guard Self.allowedFields.contains(item.key) else { return }
@@ -114,11 +118,26 @@ final class SessionDiagnostics: ObservableObject {
 
     func markIssue() {
         guard enabled, !capturing else { return }
+        if let ended = endedSavedAt, now().timeIntervalSince(ended) >= 90 {
+            endedRecent.removeAll()
+            endedSavedAt = nil
+            if sessionEndedAt != nil { recent.removeAll() }
+        }
+        let entries = recent.filter { now().timeIntervalSince($0.at) <= 90 }
+        let selected = sessionEndedAt != nil || entries.isEmpty ? endedRecent : entries
+        guard !selected.isEmpty else {
+            storageError = "No recent voice activity to save. Mark an issue during a call or within 90 seconds after it ends."
+            return
+        }
         refresh()
         let now = now()
         let id = UUID()
-        pending[id] = Pending(id: id, markedAt: now, entries: recent.filter { now.timeIntervalSince($0.at) <= 90 })
+        pending[id] = Pending(id: id, markedAt: now, entries: selected)
         capturing = true
+        if sessionEndedAt != nil || entries.isEmpty {
+            finish(id)
+            return
+        }
         timers[id] = Task { [weak self] in
             try? await Task.sleep(for: .seconds(10))
             guard !Task.isCancelled else { return }
@@ -128,7 +147,41 @@ final class SessionDiagnostics: ObservableObject {
 
     func endSession() {
         for id in Array(pending.keys) { finish(id) }
+        tailTimer?.cancel()
+        tailTimer = nil
+        sessionEndedAt = nil
+        endedRecent.removeAll()
+        endedSavedAt = nil
         recent.removeAll()
+    }
+
+    // Keep the final events available briefly when a user marks an issue after
+    // the connection has already closed. Never mix events from different calls.
+    func preserveEndedSession() {
+        for id in Array(pending.keys) { finish(id) }
+        guard enabled else { endSession(); return }
+        let ended = now()
+        endedRecent = recent.filter { ended.timeIntervalSince($0.at) <= 90 }
+        endedSavedAt = ended
+        sessionEndedAt = ended
+        tailTimer?.cancel()
+        tailTimer = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(90))
+            guard !Task.isCancelled else { return }
+            guard let self else { return }
+            self.endedRecent.removeAll()
+            self.endedSavedAt = nil
+            if self.sessionEndedAt == ended {
+                self.recent.removeAll()
+                self.sessionEndedAt = nil
+            }
+        }
+    }
+
+    func beginSession() {
+        for id in Array(pending.keys) { finish(id) }
+        recent.removeAll()
+        sessionEndedAt = nil
     }
 
     func delete(_ report: DiagnosticReport) {
@@ -215,7 +268,7 @@ struct DiagnosticsView: View {
                 Section {
                     Toggle("Record diagnostics", isOn: $diagnostics.enabled)
                         .accessibilityIdentifier("diagnostics-enabled")
-                    Text("When enabled, recent conversation text and screen actions stay in memory. Tap Mark Issue to save a report on this phone. Reports expire after seven days. No audio or screenshots are recorded.")
+                    Text("When enabled, recent conversation text and screen actions stay in memory for 90 seconds after voice ends. Tap Mark issue to save a report on this phone. Reports expire after seven days. No audio or screenshots are recorded.")
                         .font(.footnote).foregroundStyle(.secondary)
                     if diagnostics.enabled {
                         Button("Mark issue") { diagnostics.markIssue() }

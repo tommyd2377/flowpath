@@ -168,6 +168,10 @@ final class NewsUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["THE STORY"].isHittable)
         let story = app.scrollViews.containing(.staticText, identifier: "THE STORY").firstMatch
         XCTAssertEqual(story.frame.maxY, app.frame.maxY, accuracy: 2)
+        app.segmentedControls.buttons["Sources"].tap()
+        XCTAssertTrue(app.staticTexts["Reporting & sources"].waitForExistence(timeout: 5))
+        let sources = app.scrollViews.containing(.staticText, identifier: "Reporting & sources").firstMatch
+        XCTAssertEqual(sources.frame.maxY, app.frame.maxY, accuracy: 2)
         app.segmentedControls.buttons["Answer"].tap()
         XCTAssertTrue(last.waitForExistence(timeout: 5))
     }
@@ -223,11 +227,10 @@ final class NewsUITests: XCTestCase {
         app.segmentedControls.buttons["Story"].tap()
         XCTAssertTrue(app.staticTexts["THE STORY"].waitForExistence(timeout: 5))
         XCTAssertFalse(followUp.exists)
-        let scroll = app.scrollViews.containing(.staticText, identifier: "THE STORY").firstMatch
+        app.segmentedControls.buttons["Sources"].tap()
         let sources = app.staticTexts["Reporting & sources"]
-        for _ in 0..<5 where !sources.isHittable { scroll.swipeUp() }
-        XCTAssertTrue(sources.isHittable)
-        sources.tap()
+        XCTAssertTrue(sources.waitForExistence(timeout: 5))
+        let scroll = app.scrollViews.containing(.staticText, identifier: "Reporting & sources").firstMatch
         scroll.swipeUp()
         // SwiftUI exposes Link as a button on iOS 26 and as a link on iOS 27.
         let source = app.descendants(matching: .any)
@@ -238,13 +241,26 @@ final class NewsUITests: XCTestCase {
         app.segmentedControls.buttons["Answer"].tap()
         XCTAssertTrue(followUp.waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["All stories"].isHittable)
-        app.segmentedControls.buttons["Story"].tap()
+        app.segmentedControls.buttons["Sources"].tap()
         XCTAssertTrue(source.waitForExistence(timeout: 5))
         XCTAssertEqual(source.frame.minY, position, accuracy: 3)
         app.segmentedControls.buttons["Answer"].tap()
         XCTAssertTrue(followUp.waitForExistence(timeout: 5))
         app.buttons["All stories"].tap()
         XCTAssertTrue(app.buttons["story-1"].waitForExistence(timeout: 5))
+    }
+
+    func testSourcesCarouselWithoutAnswer() {
+        app.buttons["story-1"].tap()
+        let consent = app.alerts["Explore this story with AI?"]
+        XCTAssertTrue(consent.waitForExistence(timeout: 5))
+        consent.buttons["Allow story analysis"].tap()
+        XCTAssertTrue(app.staticTexts["THE STORY"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.segmentedControls.buttons["Answer"].exists)
+        app.segmentedControls.buttons["Sources"].tap()
+        XCTAssertTrue(app.staticTexts["Reporting & sources"].waitForExistence(timeout: 5))
+        app.segmentedControls.buttons["Story"].tap()
+        XCTAssertTrue(app.staticTexts["THE STORY"].waitForExistence(timeout: 5))
     }
 
     func testMarkIssueIsOptInAndSeparateFromEndConversation() {
