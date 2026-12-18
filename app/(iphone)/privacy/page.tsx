@@ -9,7 +9,7 @@ export const metadata = {
 export default function PrivacyPage() {
   return (
     <InformationPage title="Privacy policy">
-      <time dateTime="2026-12-13">Effective December 13, 2026</time>
+      <time dateTime="2026-12-18">Updated December 18, 2026</time>
       <p>Thomas DeVito provides FlowPath News for iPhone and these help pages. You can browse
         the briefing without an account or microphone access. You decide whether to use AI
         story analysis and voice conversations.</p>
@@ -23,6 +23,10 @@ export default function PrivacyPage() {
         feeds and OpenAI to organize public headlines. When you explore a story, FlowPath saves
         the headline, selected story and paths you visit in a hosted database under your
         installation identifier so you can continue exploring.</p>
+      <p>The optional voice interview uses OpenAI to process what you say. Your saved briefing
+        preferences stay on your iPhone. Your phone uses them to order the stories. For a
+        personalized news conversation, it sends the story order, preferred depth and available
+        time to FlowPath. You can edit or delete your preferences in About → Your Briefing.</p>
 
       <h2>AI research and voice</h2>
       <p>With your permission, FlowPath sends the selected story, paths and relevant context to
@@ -33,7 +37,24 @@ export default function PrivacyPage() {
         shares details such as the story, options and section in view so the voice can follow
         along. The app does not take screenshots or read other apps.</p>
       <p>Turning off captions hides the words on screen. Speech is still processed during the
-        conversation. Tap the waveform again or leave the app to stop.</p>
+        conversation. Tap the waveform again or leave the app to stop. Your phone keeps recent
+        dialogue in memory for up to five minutes after a news conversation. Continue conversation
+        shares that context again. Start fresh clears it.</p>
+
+      <h2>Optional issue reports</h2>
+      <p>During a news conversation, your phone keeps up to 90 seconds of technical activity in
+        memory, such as speech detection, playback, screen changes and connection errors.
+        You can review recent activity for up to 90 seconds after the call. Marking an issue
+        keeps a snapshot with up to ten more seconds of events. Up to five marks stay in memory
+        until you discard them or the app process ends. Interviews are excluded.</p>
+      <p>The preview shows the category, your note and optional technical details, including
+        app and iOS versions. The app doesn’t attach audio, transcripts, screenshots, headlines,
+        briefing preferences or device identifiers. Anything you type in the note is included.
+        Marking an issue doesn’t send a report. You can remove technical details before sharing.</p>
+      <p>If you send a report by email, Thomas receives the message, your sender address and any
+        signature. He uses them to investigate problems and respond to you. Email copies may remain
+        in mailboxes after you remove a mark. To request deletion, contact Thomas from the address
+        you used to send the report. Your mail provider’s own policies apply.</p>
 
       <h2>Service providers and retention</h2>
       <p>FlowPath does not save audio recordings or full conversation transcripts in its database.
@@ -63,8 +84,8 @@ export default function PrivacyPage() {
 
       <aside>
         <h2 id="requests">Access, correction or deletion</h2>
-        <p>Before deleting the app, open About and find your support reference. Use the email
-          address on the contact page below to send your request and that short reference.
+        <p>Before deleting the app, open About and find your support reference. Email your
+          request and that short reference to FlowPath News support below.
           Please leave out recordings, transcripts and sensitive details.</p>
         <p>Thomas uses your contact details and reference to locate records, verify the request
           and respond. Additional verification may be needed. Without the reference, it may

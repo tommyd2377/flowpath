@@ -5,6 +5,7 @@ struct AboutView: View {
     @Binding var research: Bool
     @Binding var microphone: Bool
     let supportReference: String
+    let issues: IssueLog
     let configureBriefing: () -> Void
     @Environment(\.dismiss) private var dismiss
 
@@ -16,6 +17,12 @@ struct AboutView: View {
                     Button(action: configureBriefing) {
                         Label("Your Briefing", systemImage: "slider.horizontal.3")
                     }.accessibilityIdentifier("briefing-settings")
+                    NavigationLink {
+                        IssueReportView(log: issues)
+                    } label: {
+                        Label("Report an issue", systemImage: "flag")
+                    }
+                    .accessibilityIdentifier("report-issue")
                     #if DEBUG || FLOWPATH_DIAGNOSTICS
                     NavigationLink {
                         DiagnosticsView()
@@ -36,7 +43,8 @@ struct AboutView: View {
                         }
                     }
                     section("How to use FlowPath News", symbol: "waveform") {
-                        Text("Choose a story and ask what could happen next, or ask for a comparison. More context appears below the story. Open a source to read the original reporting.")
+                        Text("Choose a story and ask a follow-up question. Swipe between Story, Answer and Sources to read the response or open the original reporting.")
+                        Text("Tap the flag during a conversation to mark a problem. Afterward, review the report and choose whether to send it.")
                         Text("Say “scroll down,” “show me the sources,” or “back to all articles” to move around.")
                         Text("Tap the waveform to talk. Ask a question, choose another story, or interrupt the voice at any time. Tap the waveform again to end the conversation.")
                         Text("Use the voice button to choose a voice and hear a preview before your next conversation.")

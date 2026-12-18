@@ -23,13 +23,13 @@ xcodebuild -project ios/FlowPathNews.xcodeproj -scheme FlowPathNews \
   -destination 'generic/platform=iOS' -configuration Release CODE_SIGNING_ALLOWED=NO build
 ```
 
-## Build 13 phone checks
+## Build 14 phone checks
 
 The separate **FlowPath News Test** build uses these command-line overrides at the end of the Xcode build command. Keep the normal app target and installed app intact.
 
 ```sh
 xcodebuild -project ios/FlowPathNews.xcodeproj -scheme FlowPathNews -configuration Release \
-  -destination 'generic/platform=iOS' CURRENT_PROJECT_VERSION=13 PRODUCT_BUNDLE_IDENTIFIER=me.thomasdevito.flowpathnews.test \
+  -destination 'generic/platform=iOS' CURRENT_PROJECT_VERSION=14 PRODUCT_BUNDLE_IDENTIFIER=me.thomasdevito.flowpathnews.test \
   'INFOPLIST_KEY_CFBundleDisplayName=FlowPath News Test' \
   SWIFT_ACTIVE_COMPILATION_CONDITIONS=FLOWPATH_DIAGNOSTICS
 ```
@@ -46,6 +46,14 @@ xcodebuild -project ios/FlowPathNews.xcodeproj -scheme FlowPathNews -configurati
 The saved profile lives in a protected app-support directory excluded from backups. Voice interview audio and temporary transcripts are processed by OpenAI. Interview text is excluded from issue reports. The app keeps the first three stories and ranks the remaining headlines on the phone. Only the resulting ID order, preferred depth and available minutes accompany a personalized voice session. Each session still has a five-minute maximum.
 
 ## Reporting issues
+
+### Public reports
+
+With developer diagnostics off, tap **Mark issue** during a news conversation, then **Review marked issue** after ending it. A mark keeps up to 90 seconds of prior activity and ten seconds afterward. Up to five marks remain in memory until discarded, sent to Mail, cleared by permission withdrawal or the process exits. If the voice ends before you mark anything, open **About → Report an issue** within 90 seconds to opt into recent details. You can also write a report without a call.
+
+Check the preview with and without technical details. It should show only the chosen category, optional note and, when included, app and iOS versions, screen names and timed event labels. The timeline excludes interview activity, audio, transcripts, headlines, screenshots and identifiers. **Copy report** expires after ten minutes on this iPhone. With Mail set up, verify **Review in Mail** opens a draft addressed to flowpathsupport@icloud.com and cancel it without sending. Without Mail, check that the address and copy option are available. Confirm inbox delivery separately before release.
+
+### Developer diagnostics
 
 The local test build includes diagnostics through `SWIFT_ACTIVE_COMPILATION_CONDITIONS=FLOWPATH_DIAGNOSTICS`. Normal Release builds omit those controls. The offline simulator shortcuts still require Debug.
 

@@ -14,6 +14,7 @@
 		3B0F501F00468BBC4F966423 /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 3141E8F52F64BC814F95539D /* Foundation.framework */; };
 		51629A2DC794599A83A4594F /* NewsVoice.swift in Sources */ = {isa = PBXBuildFile; fileRef = D336080DA8D7333AA618AD67 /* NewsVoice.swift */; };
 		DC34125FC1AD6BBA23DC98E2 /* SessionDiagnostics.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8B7F7DAA71926699B21A613F /* SessionDiagnostics.swift */; };
+		BCD5684000BE498E975604CD /* IssueReport.swift in Sources */ = {isa = PBXBuildFile; fileRef = 63766C53913A413DA3EC316D /* IssueReport.swift */; };
 		5A825794E94DB61E4CFDC4C6 /* NewsModelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = EED860BABA3BAFDF98A6C388 /* NewsModelTests.swift */; };
 		6A9C23B0BDD779D5B9DB19C6 /* DemoEdition.swift in Sources */ = {isa = PBXBuildFile; fileRef = 52872D40C1B7CDDA95D8DB21 /* DemoEdition.swift */; };
 		6D5EACFE762854EB3B92BD3D /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = B91856C49A3E960A17C29D84 /* Assets.xcassets */; };
@@ -77,6 +78,7 @@
 		D08D2B436C9A7B171B8A014C /* gleam.wav */ = {isa = PBXFileReference; includeInIndex = 1; path = gleam.wav; sourceTree = "<group>"; };
 		D336080DA8D7333AA618AD67 /* NewsVoice.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = NewsVoice.swift; sourceTree = "<group>"; };
 		8B7F7DAA71926699B21A613F /* SessionDiagnostics.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SessionDiagnostics.swift; sourceTree = "<group>"; };
+		63766C53913A413DA3EC316D /* IssueReport.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = IssueReport.swift; sourceTree = "<group>"; };
 		EED860BABA3BAFDF98A6C388 /* NewsModelTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = NewsModelTests.swift; sourceTree = "<group>"; };
 		F79F11A53CA5C49EBCDFD05F /* NewsViewport.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = NewsViewport.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
@@ -194,6 +196,7 @@
 				F79F11A53CA5C49EBCDFD05F /* NewsViewport.swift */,
 				D336080DA8D7333AA618AD67 /* NewsVoice.swift */,
 				8B7F7DAA71926699B21A613F /* SessionDiagnostics.swift */,
+				63766C53913A413DA3EC316D /* IssueReport.swift */,
 				7A3840EAAE11D81187535197 /* StoryDetail.swift */,
 				B91856C49A3E960A17C29D84 /* Assets.xcassets */,
 				665A450DE8F4C4DDB0AD8F67 /* PrivacyInfo.xcprivacy */,
@@ -343,6 +346,7 @@
 				8B9809F36CBB755FDA39774D /* NewsViewport.swift in Sources */,
 				51629A2DC794599A83A4594F /* NewsVoice.swift in Sources */,
 				DC34125FC1AD6BBA23DC98E2 /* SessionDiagnostics.swift in Sources */,
+				BCD5684000BE498E975604CD /* IssueReport.swift in Sources */,
 				77F518E53852C404C143D2A1 /* StoryDetail.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -528,7 +532,7 @@
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CLANG_ENABLE_OBJC_WEAK = NO;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 7;
+				CURRENT_PROJECT_VERSION = 14;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_CFBundleDisplayName = "FlowPath News";
 				INFOPLIST_KEY_NSCameraUsageDescription = "FlowPath News uses audio only. Its calling library supports video, but you can keep camera access off for all voice conversations.";
@@ -619,7 +623,7 @@
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CLANG_ENABLE_OBJC_WEAK = NO;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 7;
+				CURRENT_PROJECT_VERSION = 14;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_CFBundleDisplayName = "FlowPath News";
 				INFOPLIST_KEY_NSCameraUsageDescription = "FlowPath News uses audio only. Its calling library supports video, but you can keep camera access off for all voice conversations.";

@@ -14,15 +14,26 @@ export default function SupportPage() {
 
       <aside>
         <h2>Get help</h2>
-        <p>Use the email address on Thomas’s contact page. Include your iPhone model, iOS version and what
-          happened. Please leave out recordings, transcripts and sensitive information.</p>
+        <p>Email FlowPath News support with what happened and what you expected. Please leave
+          out recordings, transcripts and sensitive information.</p>
         <ContactLink />
       </aside>
 
       <h2>Common questions</h2>
+      <details>
+        <summary>How do I report an issue?</summary>
+        <p>During a news conversation, tap the flag to mark the moment without interrupting the voice.
+          When the conversation ends, tap Review marked issue. If the voice cut out first, open
+          About → Report an issue within 90 seconds to include recent activity. You can also use
+          About to describe a problem without starting a conversation.</p>
+        <p>Choose the issue, describe what happened and check the preview. You can turn off
+          Include technical details. Use Review in Mail if available, or tap Copy report and
+          paste it into your email app within ten minutes. You decide whether to send it.</p>
+      </details>
       <details open>
         <summary>Why can’t I start a conversation?</summary>
-        <p>Wait for the briefing to load. Tap the waveform and review the AI sharing notice.
+        <p>To go straight to the news, choose Skip for now if offered. Once the briefing is
+          ready, tap the waveform and review the AI sharing notice.
           Voice needs an internet connection and microphone access. If you previously declined the
           microphone, open Settings → Privacy &amp; Security → Microphone and enable FlowPath News.</p>
         <p>If you cannot hear a response, check the media volume and whether audio is playing through
@@ -37,8 +48,8 @@ export default function SupportPage() {
       <details>
         <summary>Why did the conversation stop?</summary>
         <p>A session can last up to five minutes and ends after about 45 seconds of inactivity.
-          Leaving the app, a phone call or a lost connection can also interrupt it. Return to the app
-          and tap the waveform to start a new conversation.</p>
+          Leaving the app, a phone call or a lost connection can also interrupt it. If available,
+          tap Continue conversation to use recent context or Start fresh to clear it.</p>
       </details>
       <details>
         <summary>Why is refresh unavailable?</summary>
@@ -48,9 +59,9 @@ export default function SupportPage() {
       </details>
       <details>
         <summary>How do I check a story or report a mistake?</summary>
-        <p>Open Reporting &amp; sources below the story to read the underlying reporting. AI summaries
-          can be wrong, and possible paths are hypothetical. To flag a problem, send the headline,
-          briefing date and a short description using the contact link above.</p>
+        <p>Choose Sources in a story to read the underlying reporting. AI summaries can be wrong.
+          To flag a mistake, describe it in About → Report an issue. Include the headline and
+          briefing date only if you want to share them.</p>
       </details>
       <details>
         <summary>How do I change permissions or request deletion?</summary>

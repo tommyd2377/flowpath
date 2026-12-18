@@ -1,17 +1,16 @@
 # App Review notes
 
-The “Notes for App Review” section alone was saved in the English (U.S.) 1.0 draft and verified after reopening on December 13, 2026. Sign-in required was unchecked. The version remains in Prepare for Submission.
+The December 13 App Store Connect draft used earlier notes with sign-in disabled. The notes below are a local draft for 1.0 (14). Verify them on the release candidate before updating Apple.
 
 ## Notes for App Review
 
-FlowPath News requires an internet connection. No sign-in or demo account is required. On first launch, the app loads the current briefing. The screenshots use fictional examples, so the headlines on your device will differ.
+FlowPath News needs an internet connection. No sign-in or demo account is required. The screenshots use fictional examples, so the headlines on your device will differ.
 
-1. Tap the voice name at the top. Use a play button to preview one of seven voices without microphone access. Select a voice, turn on “Show live captions” if desired, and tap Done.
-2. Tap any headline. At “Explore this story with AI?” select “Allow story analysis” to share the story and your path choices with OpenAI. Wait for the story to load.
-3. Under “Possible next steps,” tap Compare when available. Tap “Explore this path” to follow one possibility. The paths are hypothetical.
-4. With a story open, tap the waveform. Review “Talk with an AI voice?” and choose “Allow and continue” to use OpenAI for conversation and research. Allow iOS microphone access. Ask “Why does this story matter?” During the answer, try interrupting with “What would have to happen for this path to come true?”
-5. Tap the waveform again to end. Expand “Reporting & sources” to open a publisher link. Return to the app and tap “All stories” to browse other headlines.
-6. The info button opens About. Choose “Withdraw voice permission” or “Withdraw all AI permissions” to see the applicable prompt again next time. The iOS microphone setting is separate.
+1. The voice interview is optional. Choose “Skip for now” and then “Read without voice” when the briefing is ready. You can return to the interview in About → Your Briefing.
+2. Tap a headline. At “Explore this story with AI?” choose “Allow story analysis” to share the story with OpenAI. Use Sources to open a publisher link, then return to Story.
+3. Tap the waveform, review “Talk with an AI voice?” and choose “Allow and continue”. Allow iOS microphone access. Ask “Why does this story matter?” and interrupt with a follow-up. Ask for a comparison that needs research. When available, swipe between Story, Answer and Sources.
+4. During a news conversation, tap the flag to mark an issue. Tap the waveform to end the conversation. Choose “Review marked issue” to inspect the preview, turn off “Include technical details” or discard the mark. Marking an issue sends nothing. You can also open About → Report an issue without using voice.
+5. After a conversation, choose “Continue conversation” to use recent context or “Start fresh” to start over. In About, use “Withdraw voice permission” or “Withdraw all AI permissions” to see the corresponding prompt next time. The iOS microphone setting is separate.
 
 ## Publisher checks before using these notes
 
@@ -21,6 +20,6 @@ The intended guest session limit is five minutes, with a 45-second inactivity ti
 
 The app uses the FlowPath backend, OpenAI for voice and AI-generated story analysis, Google News RSS for headline metadata and linked publisher websites for source reporting. Research may use OpenAI web search. Confirm the provider list, source links, geographic availability and content permissions against the release build. No login, account creation, subscriptions or in-app purchases are planned.
 
-For review readiness, prepare a short physical-iPhone recording that launches the exact submitted build and demonstrates the consent screen, voice start and stop, interruption, story selection, paths and sources. This is a preparation recommendation based on the FilmPulse review experience. Apple may request different material. Keep the recording private and omit personal information.
+For review readiness, prepare a short physical-iPhone recording that launches the exact submitted build and demonstrates the consent screen, voice start and stop, interruption, story selection, answers, sources and the issue preview. This is a preparation recommendation based on the FilmPulse review experience. Apple may request different material. Keep the recording private and omit personal information.
 
 Apple asks developers to give reviewers full access and explain non-obvious features in [App Review information](https://developer.apple.com/app-store/review/guidelines/#before-you-submit). Verify that the complete notes and any attachment were saved and included in the intended submission.

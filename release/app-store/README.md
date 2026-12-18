@@ -1,8 +1,14 @@
 # FlowPath News iPhone submission materials
 
-The [native iPhone app](../../ios/README.md) was installed on an iPhone 16e on December 13, 2026. The device reported version 1.0, build 1. The local development archive passed signature verification. First launch and physical microphone testing remain open.
+## Current release candidate
 
-On December 14, 2026, Xcode validated and uploaded [version 1.0, build 2](testing.md). Apple subsequently reported ITMS-90683 and requested a new binary. The correction has passed an unsigned local build using build number 3. Apple validation and upload of a replacement are pending.
+[FlowPath News 1.0 (14)](../../ios/README.md) passed the unsigned iPhone Release build, 45 unit tests and 10 selected offline UI tests on December 18. This candidate includes opt-in support reports. [Preview the new copy, six screenshots in each size and icon proofs](en-US/preview.html). The current materials are local drafts. They still need a signed device check, Apple validation, upload and listing review.
+
+## Earlier releases
+
+The [native iPhone app](../../ios/README.md) was installed on an iPhone 16e on December 13, 2026. The device reported version 1.0, build 1. The local development archive passed signature verification.
+
+On December 14, 2026, Xcode validated and uploaded [version 1.0, build 2](testing.md). Apple subsequently reported ITMS-90683 and requested a new binary. The correction first passed an unsigned local build using build number 3 and is present in build 14. Apple validation and upload of a replacement are pending.
 
 ## App Store Connect draft
 
@@ -19,20 +25,20 @@ On December 13, 2026, [FlowPath News 1.0](https://appstoreconnect.apple.com/apps
 | Primary category | News |
 | Subtitle | Talk through the news |
 
-### Verified after reopening
+### Verified after reopening on December 13
 
-- The English promotional text, description, keywords, marketing URL, copyright and reviewer notes matched the local copy. Sign-in required is off.
-- [Media Manager](https://appstoreconnect.apple.com/apps/6846847508/distribution/ios/version/inflight/media-manager/iphone) showed five selected screenshots each for the medium and large Dynamic Island displays. Both sets matched the [intended order](en-US/screenshots/README.md).
+- The English promotional text, description, keywords, marketing URL, copyright and reviewer notes matched the earlier copy. Sign-in required is off.
+- [Media Manager](https://appstoreconnect.apple.com/apps/6846847508/distribution/ios/version/inflight/media-manager/iphone) showed five selected screenshots each for the medium and large Dynamic Island displays. The [build 14 gallery](en-US/screenshots/README.md) replaces these older sets.
 - The December 13 draft had no attached build. The automatic release option was left at Apple's default. The TestFlight upload did not submit a version for App Review.
 - The version page saved [Support](https://flowpathapp.com/support). [App Privacy](https://appstoreconnect.apple.com/apps/6846847508/distribution/privacy) saved the [policy URL](https://flowpathapp.com/privacy). The data collection questionnaire still shows Get Started. Age ratings and content rights remain open. Private reviewer contact fields were left untouched.
-- TestFlight → Test Information saved the English (U.S.) [beta description](testing.md#beta-description). The text matched after reload. No invitations were sent.
+- TestFlight → Test Information saved the English (U.S.) [beta description](testing.md#beta-description). The text matched the earlier copy after reload. No invitations were sent.
 
 ## Release materials
 
 - [Local listing preview with both screenshot sizes](en-US/preview.html)
 - [English product page](en-US/listing.md)
 - [Screenshot order and capture procedure](en-US/screenshots/README.md)
-- [Saved review notes and publisher checks](app-review.md)
+- [Proposed review notes and publisher checks](app-review.md)
 - [Privacy disclosure worksheet](privacy-answers.md)
 - [Physical-device and release checks](testing.md)
 - [Public privacy and support pages](public-pages.md)

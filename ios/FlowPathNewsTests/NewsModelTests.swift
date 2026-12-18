@@ -538,6 +538,95 @@ final class NewsModelTests: XCTestCase {
     #endif
 }
 
+@MainActor
+final class IssueReportTests: XCTestCase {
+    func testOnlyLocalLabelsReachThePreview() throws {
+        let log = IssueLog()
+        log.begin(interview: false, story: false)
+        log.observe(["screen": ["view": "exploration", "primarySection": "EvidencePanel",
+                                "storyId": "sensitive-id", "visibleStories": ["sensitive title"],
+                                "caption": "sensitive text", "contextKey": "sensitive key"],
+                     "outcome": "sensitive outcome"])
+        log.mark()
+        log.end("sensitive reason")
+        let snapshot = try XCTUnwrap(log.marks.first)
+        let info = SupportReport(category: .voice, note: "Test note", snapshot: snapshot).body
+        XCTAssertTrue(info.contains("Screen at mark: Sources"))
+        XCTAssertTrue(info.contains("Screen unavailable"))
+        XCTAssertTrue(info.contains("Disconnected"))
+        XCTAssertFalse(info.contains("sensitive"))
+        XCTAssertFalse(info.contains(snapshot.id.uuidString))
+        let plain = SupportReport(category: .voice, note: "Test note", snapshot: nil)
+        XCTAssertEqual(plain.body, plain.subject + "\n\nTest note")
+        XCTAssertFalse(plain.body.contains("iOS"))
+        XCTAssertTrue(SupportReport(category: .voice, note: String(repeating: "x", count: 1001), snapshot: nil)
+            .body.hasSuffix(String(repeating: "x", count: 1000)))
+    }
+
+    func testMarkWindowAndSessionBoundaries() throws {
+        var time = Date(timeIntervalSince1970: 1_700_000_000)
+        let log = IssueLog(now: { time })
+        log.begin(interview: false, story: true)
+        log.record(.searching)
+        time.addTimeInterval(91)
+        log.record(.input)
+        log.mark()
+        log.mark()
+        time.addTimeInterval(4)
+        log.record(.screenError)
+        time.addTimeInterval(7)
+        log.record(.playing)
+        log.end("session_limit")
+        XCTAssertFalse(log.marking)
+        XCTAssertEqual(log.marks.count, 1)
+        let mark = try XCTUnwrap(log.marks.first)
+        XCTAssertTrue(mark.timeline.contains("Speech recognized"))
+        XCTAssertTrue(mark.timeline.contains("Screen update failed"))
+        XCTAssertFalse(mark.timeline.contains("Playback active"))
+        XCTAssertFalse(mark.timeline.contains("Searching"))
+        XCTAssertNil(log.latest(), "A marked session should not appear twice")
+        log.begin(interview: false, story: true)
+        log.record(.searching)
+        log.end("session_limit")
+        time.addTimeInterval(75)
+        XCTAssertTrue(try XCTUnwrap(log.latest()).timeline.contains("Time limit"))
+        time.addTimeInterval(91)
+        XCTAssertNil(log.latest())
+        log.begin(interview: false, story: false)
+        log.record(.connected)
+        log.mark()
+        log.end("transport")
+        XCTAssertEqual(log.marks.count, 2)
+        XCTAssertFalse(try XCTUnwrap(log.marks.last).timeline.contains("Speech recognized"))
+        log.discard(mark.id)
+        XCTAssertEqual(log.marks.count, 1)
+        log.clear()
+        XCTAssertTrue(log.marks.isEmpty)
+        XCTAssertNil(log.latest())
+    }
+
+    func testInterviewExclusionAndBoundedMarks() {
+        let log = IssueLog()
+        log.begin(interview: true, story: false)
+        log.record(.input)
+        log.mark()
+        log.end("user")
+        XCTAssertTrue(log.marks.isEmpty)
+        XCTAssertNil(log.latest())
+        for _ in 0..<7 {
+            log.begin(interview: false, story: false)
+            for _ in 0..<200 { log.record(.quiet); log.record(.playing) }
+            log.mark()
+            log.end("user")
+        }
+        XCTAssertEqual(log.marks.count, 5)
+        XCTAssertTrue(log.marks.allSatisfy { $0.timeline.split(separator: "\n").count <= 121 })
+        log.begin(interview: true, story: false)
+        XCTAssertNil(log.latest())
+        log.clear()
+    }
+}
+
 #if DEBUG
 @MainActor
 final class SessionDiagnosticsTests: XCTestCase {

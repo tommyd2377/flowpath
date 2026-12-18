@@ -1,14 +1,15 @@
 import Image from 'next/image';
 import Link from 'next/link';
-import { ArrowUpRight } from 'lucide-react';
+import { Mail } from 'lucide-react';
 import type { ReactNode } from 'react';
 import icon from '@/app/apple-icon.png';
 import styles from './information.module.css';
 
 export function ContactLink() {
+  const address = 'flowpathsupport@icloud.com';
   return (
-    <a href="https://thomasdevito.me/#contact">
-      Contact Thomas DeVito <ArrowUpRight size={16} aria-hidden="true" />
+    <a href={`mailto:${address}`}>
+      <Mail size={16} aria-hidden="true" /> {address}
     </a>
   );
 }

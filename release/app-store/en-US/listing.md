@@ -1,50 +1,59 @@
-# English (U.S.) listing draft
+# English (U.S.) product page
 
-The English copy, primary category and version fields below were saved and verified in [App Store Connect](https://appstoreconnect.apple.com/apps/6846847508/distribution/ios/version/inflight) on December 13, 2026. Confirm the final build before submission.
+Proposed copy for 1.0 (14). The [December 13 draft](../README.md#app-store-connect-draft) predates this version. [Preview the listing](preview.html) with both iPhone galleries.
 
-**Name**  
+## Name
+
 FlowPath News
 
-**Subtitle**  
-Talk through the news
+## Subtitle
 
-**Promotional text**  
-Explore the stories shaping the world with a voice conversation and interactive paths.
+Talk with an AI news analyst
 
-**Description**
+## Promotional text
 
-Understand the news through conversation. FlowPath News brings together a briefing of current stories and lets you explore the questions that interest you.
+“Wait, how did we get here?” Interrupt your daily briefing, ask the question on your mind, and hear the story behind the headline.
 
-Choose a story, ask what happened and talk through why it matters. Follow possible paths to consider how a situation could develop, then explore the reporting and sources behind the discussion.
+## Description
 
-- Browse a shared briefing of U.S. and world stories.
-- Talk naturally with an AI voice and choose the voice you prefer.
-- Explore possible next steps and compare different paths.
-- Open cited sources to read more.
+Imagine listening to the morning news and being able to interrupt.
 
-FlowPath News uses artificial intelligence. Generated summaries and possible paths can contain mistakes. Check the linked reporting when accuracy matters. Internet access is required.
+“Wait, did they actually pass the bill, or did they just agree to vote on it?”
 
-**Keywords**
-voice,stories,headlines,conversation,analysis,world,briefing,current,events,reporting
+With FlowPath News, you can ask that out loud. An AI news analyst talks you through the day’s U.S. and world stories. Ask what changed, who’s affected, or why two sources seem to disagree. Then ask the next question without having to explain which story you mean.
 
-**Category and age rating**  
-The saved primary category is News. Complete the age rating questionnaire after reviewing news, AI interactions and external links.
+Some mornings you have two minutes. Ask for the headlines and move on. Other days, one story sticks with you. Stay with it. Get the backstory, ask how this year’s numbers compare with last year’s, or find out what’s still uncertain.
 
-| Version field | Draft value |
+As you talk, the screen follows the conversation. Swipe between the story, a follow-up answer, and the sources. Open the original reporting and see for yourself.
+
+Make the briefing yours
+
+• Choose your topics and pace in a short, optional voice interview. You can also set your preferences by hand. They’re saved on your iPhone.
+• Preview seven AI voices and pick one you enjoy listening to.
+• Turn on live captions, or browse and read without using the microphone.
+
+No account is required. You’ll need an internet connection. Voice sessions last up to five minutes. When available, choose Continue conversation to pick up where you left off.
+
+FlowPath uses AI for summaries and answers. It can make mistakes, so check the linked reporting for details that matter to you.
+
+## Keywords
+
+headlines,briefing,voice,world,politics,stories,current,events,analysis,listen,audio,daily,sources
+
+## Version details
+
+| Field | Value |
 | --- | --- |
+| Platform | iPhone, iOS 17 or later |
 | Version | 1.0 |
+| Build | 14 |
+| Primary category | News |
 | Copyright | 2026 Thomas DeVito |
 | Marketing URL | https://flowpathapp.com/ |
-| What's New | Leave empty for this first release |
-| App Review sign-in | No account required |
+| Support URL | https://flowpathapp.com/support |
+| Privacy policy URL | https://flowpathapp.com/privacy |
+| Support email | flowpathsupport@icloud.com |
+| What's New | Leave empty for the first release |
+| Sign-in required | No |
 
-See the [app record](../README.md#app-store-connect-draft) and [review notes](../app-review.md). The marketing site opens the web app.
-
-**Privacy policy URL**  
-https://flowpathapp.com/privacy
-
-**Support URL**  
-https://flowpathapp.com/support
-
-**Screenshots**  
-Both iPhone sets are saved in the order shown in the [screenshot manifest](screenshots/README.md). They depict the native app using fictional demo stories. Verify them against the final build before submission.
+Use the [six screenshots in order](screenshots/README.md) for each display size. The sample stories are fictional. See [App Review notes](../app-review.md), [TestFlight copy](../testing.md#beta-description) and the [privacy worksheet](../privacy-answers.md). The publisher still needs to review age rating, content rights, privacy disclosures, distribution and the signed candidate before submission.

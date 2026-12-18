@@ -136,14 +136,26 @@ enum DemoEdition {
         let sourceID = "demo-source-1"
         let source: [String: Any] = [
             "id": sourceID, "title": "A fictional report about the neighborhood pilot",
-            "url": "https://example.com/demo/report", "domain": "example.com"
+            "url": "https://ledger.example/demo/report", "domain": "ledger.example"
         ]
+        let utility: [String: Any] = [
+            "id": "demo-source-2", "title": "Harbor City Energy · Demo project brief",
+            "url": "https://harborenergy.example/demo/storage", "domain": "harborenergy.example"
+        ]
+        let solar = index == 0
+        let summary = solar
+            ? "In this fictional pilot, a row of apartment buildings shares power from rooftop panels. At noon, extra electricity flows into a neighborhood battery. After sunset, it helps keep the lights on.\nThe city is tracking how often homes need power from the grid during the evening rush."
+            : examples[index].1
+        var facts = [["text": examples[index].1, "sourceIds": [sourceID]] as [String: Any]]
+        if solar {
+            facts.append(["text": "The utility will measure how much stored solar power reaches homes after sunset.",
+                          "sourceIds": ["demo-source-2"]])
+        }
         let snapshot: [String: Any] = [
             "id": snapshotID, "headline": headline, "capturedAt": currentTime,
-            "verificationStatus": "reported", "summary": examples[index].1,
-            "facts": [["text": examples[index].1, "sourceIds": [sourceID]]],
-            "uncertainties": ["This is a fictional example for demonstrating the interface."],
-            "sources": [source]
+            "verificationStatus": "reported", "summary": summary, "facts": facts,
+            "uncertainties": [solar ? "The city has yet to publish winter output or the cost per household." : "This is a fictional example."],
+            "sources": solar ? [source, utility] : [source]
         ]
         let rootChoices = (0...2).map { path($0) }
         var current: [String: Any]?
@@ -178,10 +190,11 @@ enum DemoEdition {
         ]
         let insight: [String: Any]? = ProcessInfo.processInfo.arguments.contains("-demoInsight") ? [
             "title": "What might happen next?",
-            "summary": "This fictional example considers how the project could develop.",
-            "points": ["The pilot may expand.", "The city may wait for more evidence."],
-            "assumptions": ["The community remains interested."],
-            "signals": ["Funding decisions"]
+            "summary": "In this fictional pilot, the first winter could decide whether Harbor City brings shared solar to more homes.",
+            "points": ["If batteries cover the evening rush, the city could invite a second neighborhood to join.",
+                       "If homes still draw heavily from the grid after sunset, the team may need more storage."],
+            "assumptions": ["Residents keep sharing the electricity their rooftops generate."],
+            "signals": ["Winter power bills and the next city budget vote."]
         ] : nil
         let series: [String: Any]? = ProcessInfo.processInfo.arguments.contains("-demoSeries") ? [
             "kind": "web_research", "status": "supported", "annual": true,

@@ -41,7 +41,7 @@ private let voices: [FlowVoice] = [
 ]
 
 private enum Sheet: String, Identifiable {
-    case voices, about, settings
+    case voices, about, settings, report
     var id: String { rawValue }
 }
 
@@ -116,6 +116,9 @@ private struct NewsHome: View {
                     }
                 }
                 conversationControl
+                if !talking && !interviewing {
+                    IssueReminder(log: voice.issues) { sheet = .report }
+                }
                 if voice.sessionWarning && voice.active {
                     Text("Less than 30 seconds left in this voice session.")
                         .font(.footnote).foregroundStyle(Color.mutedNews)
@@ -293,8 +296,17 @@ private struct NewsHome: View {
                 VoicePicker(voices: voices, selected: $selected, captions: $captions, accent: .newsBlue)
             case .about:
                 AboutView(research: $researchConsent, microphone: $voiceConsent,
-                          supportReference: String(model.installationID.suffix(12))) {
+                          supportReference: String(model.installationID.suffix(12)), issues: voice.issues) {
                     sheet = .settings
+                }
+            case .report:
+                NavigationStack {
+                    IssueReportView(log: voice.issues, reviewMark: true)
+                        .toolbar {
+                            ToolbarItem(placement: .confirmationAction) {
+                                Button("Done") { sheet = nil }
+                            }
+                        }
                 }
             case .settings:
                 BriefingSettings(preferences: preferences, onInterview: { launchInterview = true },
@@ -403,18 +415,24 @@ private struct NewsHome: View {
             }
             Spacer(minLength: 0)
             if talking {
-                #if DEBUG || FLOWPATH_DIAGNOSTICS
-                if !interviewing && diagnostics.enabled {
-                    Button { diagnostics.markIssue() } label: {
-                        Label(diagnostics.capturing ? "Marked" : "Mark issue",
-                              systemImage: diagnostics.capturing ? "checkmark.circle.fill" : "flag")
-                            .font(.caption.weight(.semibold)).lineLimit(1)
-                            .frame(minWidth: 44, minHeight: 44)
+                if !interviewing {
+                    #if DEBUG || FLOWPATH_DIAGNOSTICS
+                    if diagnostics.enabled {
+                        Button { diagnostics.markIssue() } label: {
+                            Label(diagnostics.capturing ? "Marked" : "Mark issue",
+                                  systemImage: diagnostics.capturing ? "checkmark.circle.fill" : "flag")
+                                .font(.caption.weight(.semibold)).lineLimit(1)
+                                .frame(minWidth: 44, minHeight: 44)
+                        }
+                        .disabled(!voice.active || diagnostics.capturing)
+                        .accessibilityIdentifier("mark-issue")
+                    } else {
+                        IssueMarkButton(log: voice.issues)
                     }
-                    .disabled(!voice.active || diagnostics.capturing)
-                    .accessibilityIdentifier("mark-issue")
+                    #else
+                    IssueMarkButton(log: voice.issues)
+                    #endif
                 }
-                #endif
                 Button { captions.toggle() } label: {
                     Image(systemName: captions ? "captions.bubble.fill" : "captions.bubble")
                         .frame(width: 44, height: 44)
@@ -549,7 +567,13 @@ private struct NewsHome: View {
         if model.offline && ProcessInfo.processInfo.arguments.contains("-simulateVoice") {
             if !talking && !interviewing { reveal() }
             voice.active.toggle()
-            if !voice.active { voice.dismissNarration(); model.voiceEnded(); diagnostics.endSession() }
+            if voice.active {
+                voice.issues.begin(interview: interviewing, story: detail)
+                voice.issues.record(.connected)
+            } else {
+                voice.issues.end("user")
+                voice.dismissNarration(); model.voiceEnded(); diagnostics.endSession()
+            }
             return
         }
         #endif

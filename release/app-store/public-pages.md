@@ -1,6 +1,8 @@
 # FlowPath News iPhone support and privacy
 
-Both public pages shipped in [9d98203](https://github.com/tommyd2377/flowpath/commit/9d982038cfc6fffeaeb3f9a24f1e821b4772784b) on December 13, 2026. Each returned HTTP 200 without sign-in. The main content matched the local production build and included the [public contact link](https://thomasdevito.me/#contact).
+Build 14 uses flowpathsupport@icloud.com for user-reviewed reports and public support contact. Verify inbox delivery separately. The support and privacy pages explain the optional report, what technical details include and how to leave them out.
+
+Both public pages originally shipped in [9d98203](https://github.com/tommyd2377/flowpath/commit/9d982038cfc6fffeaeb3f9a24f1e821b4772784b) on December 13, 2026. Each returned HTTP 200 without sign-in. The main content matched the local production build and included the [public contact link](https://thomasdevito.me/#contact).
 
 | Public page | Apple field verified after reload |
 | --- | --- |

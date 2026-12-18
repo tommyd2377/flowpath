@@ -640,6 +640,12 @@ struct NewsViewport<Content: View>: View {
                     }
                     showAnswer = !next.isEmpty
                     if !next.isEmpty && next != previous { showSources = false }
+                    #if DEBUG
+                    let args = ProcessInfo.processInfo.arguments
+                    if !next.isEmpty && args.contains("-offline") && args.contains("-openEvidence") {
+                        showSources = true
+                    }
+                    #endif
                 }
                 .task(id: observationKey) {
                     try? await Task.sleep(for: .milliseconds(200))

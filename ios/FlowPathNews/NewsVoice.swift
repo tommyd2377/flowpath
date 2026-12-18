@@ -90,6 +90,7 @@ struct ConversationMemory {
 /// News-specific presentation and story selection on the shared voice engine.
 @MainActor
 final class NewsVoice: ObservableObject {
+    let issues = IssueLog()
     @Published var active = false
     @Published var connecting = false
     @Published var error: String?
@@ -144,6 +145,7 @@ final class NewsVoice: ObservableObject {
             self.active = active
             if didConnect, let run = self.run {
                 run.connected = true
+                self.issues.record(run.resuming ? .resumed : .connected)
                 Task { [weak self, weak run] in
                     guard let self, let run, self.run === run else { return }
                     if run.interview {
@@ -168,26 +170,29 @@ final class NewsVoice: ObservableObject {
             if !run.interview { self.narration.activity(playback: output) }
             if beganSpeaking { self.speechRevision += 1 }
             run.inputActive = input
+            self.issues.record(input ? (output ? .overlap : .userSpeaking) : (output ? .playing : .quiet))
             #if DEBUG || FLOWPATH_DIAGNOSTICS
             if self.run?.interview != true { SessionDiagnostics.shared.record(.session, fields: [
                 "event": "audio activity", "status": "microphone \(input), playback \(output)"
             ]) }
             #endif
         }
-        #if DEBUG || FLOWPATH_DIAGNOSTICS
         connection.onResponse = { [weak self] operation, status in
             if status >= 400 && self?.run?.interview != true {
+                self?.issues.record(.responseError)
+                #if DEBUG || FLOWPATH_DIAGNOSTICS
                 SessionDiagnostics.shared.record(.error, fields: ["action": operation, "status": String(status)])
+                #endif
             }
         }
-        #endif
         connection.onLevel = { [weak self] in self?.levels.send($0) }
-        connection.onError = { [weak self] in self?.error = $0 }
-        connection.onSessionWarning = { [weak self] in self?.sessionWarning = true }
+        connection.onError = { [weak self] in self?.issues.record(.voiceError); self?.error = $0 }
+        connection.onSessionWarning = { [weak self] in self?.issues.record(.warning); self?.sessionWarning = true }
         connection.onEndReason = { [weak self] in self?.run?.endReason = $0 }
         connection.onEnded = { [weak self] message in
             guard let self, let run = self.run else { return }
             self.sessionWarning = false
+            self.issues.end(run.endReason)
             #if DEBUG || FLOWPATH_DIAGNOSTICS
             if !run.interview {
                 SessionDiagnostics.shared.record(.session, fields: ["event": "ended", "reason": run.endReason,
@@ -250,6 +255,7 @@ final class NewsVoice: ObservableObject {
         }
         discardContinuation()
         run = next
+        issues.begin(interview: interview, story: storyID != nil)
         #if DEBUG || FLOWPATH_DIAGNOSTICS
         let diagnostics = !interview && SessionDiagnostics.shared.enabled
         SessionDiagnostics.shared.beginSession()
@@ -276,7 +282,7 @@ final class NewsVoice: ObservableObject {
     func stop(reason: String = "user") {
         searchProgress = nil
         connection.stop(reason: reason)
-        if reason == "withdrawn" { discardContinuation() }
+        if reason == "withdrawn" { discardContinuation(); issues.clear() }
     }
     func setCaptions(_ enabled: Bool) { connection.setCaptions(enabled) }
 
@@ -353,12 +359,14 @@ final class NewsVoice: ObservableObject {
 
     func screen(_ snapshot: [String: Any]) {
         guard let run, active, !run.interview else { return }
+        issues.observe(snapshot)
         Task { [weak self, weak run] in
             guard let self, let run, self.run === run,
                   Self.acceptsScreen(snapshot, context: run.displayedContext, catalog: run.displayedCatalog) else { return }
             do { try await self.connection.send("SCREEN", object: snapshot) }
             catch {
                 guard self.run === run else { return }
+                self.issues.record(.screenError)
                 #if DEBUG || FLOWPATH_DIAGNOSTICS
                 SessionDiagnostics.shared.record(.error, fields: [
                     "event": "screen report failed", "requestId": snapshot["requestId"] as? String ?? "observation"
@@ -373,6 +381,9 @@ final class NewsVoice: ObservableObject {
         if type == "caption", !run.interview, let fragment = event["fragment"] as? [String: Any],
            let role = fragment["role"] as? String, let delta = fragment["delta"] as? String {
             run.memory.append(role: role, delta: delta)
+            if !delta.isEmpty && (role == "user" || role == "assistant") {
+                issues.record(role == "user" ? .input : .output)
+            }
         }
         #if DEBUG || FLOWPATH_DIAGNOSTICS
         let recorder = SessionDiagnostics.shared
@@ -422,7 +433,11 @@ final class NewsVoice: ObservableObject {
             if run.selectionPending && run.desiredStoryID != run.selectedStoryID { return }
             busy = event["busy"] as? Bool ?? false
             searchProgress = Self.progress(for: event)
+            if searchProgress != nil {
+                issues.record(event["stage"] as? String == "summarizing" ? .summarizing : .searching)
+            }
             if !busy, let message = event["message"] as? String, !message.isEmpty {
+                issues.record(.voiceError)
                 error = String(message.prefix(300))
             }
         case "display":
@@ -457,6 +472,9 @@ final class NewsVoice: ObservableObject {
                 if !run.selectionPending { run.desiredStoryID = id }
             }
         case "screen_request":
+            if let scroll = event["scroll"] as? [String: Any] {
+                issues.record(scroll["direction"] as? String == "section" ? .panels : .scroll)
+            } else { issues.record(.request) }
             onDisplay?(["_screenRequest": event])
         default: break
         }

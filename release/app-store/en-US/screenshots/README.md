@@ -1,25 +1,29 @@
-# iPhone screenshots
+# iPhone screenshots for version 1.0 (14)
 
-Verified in [Media Manager](https://appstoreconnect.apple.com/apps/6846847508/distribution/ios/version/inflight/media-manager/iphone) on December 13, 2026. After reopening the English (U.S.) version, both Dynamic Island sizes showed five selected images in the order below. The medium group uses 1206 × 2622 and the large group uses 1320 × 2868. No header artwork or preview video was added.
+[Preview both sizes](../preview.html) or [review the full strip](../gallery.png). Use the six PNGs inside each size in [Build-14](Build-14) in this order. Match the display size in [Media Manager](https://appstoreconnect.apple.com/apps/6846847508/distribution/ios/version/inflight/media-manager/iphone) and review the selected order after saving.
 
-For new captures, use the native app with the offline edition of fictional stories and publishers. Keep the order of briefing, selected story, possible paths, comparison, then voice selection. The voice sheet uses the actual bundled voices. Review every image against the signed version before publishing.
+| Order | Screen | Caption | 1320 × 2868 | 1206 × 2622 |
+| --- | --- | --- | --- | --- |
+| 1 | Opening waveform | Talk through today’s news. | [Large](Build-14/1320x2868/00-welcome.png) | [Medium](Build-14/1206x2622/00-welcome.png) |
+| 2 | Top stories | Pick a story. Start talking. | [Large](Build-14/1320x2868/01-briefing.png) | [Medium](Build-14/1206x2622/01-briefing.png) |
+| 3 | Story and context | Find out why it matters. | [Large](Build-14/1320x2868/02-story.png) | [Medium](Build-14/1206x2622/02-story.png) |
+| 4 | Follow-up answer | “What happens next?” | [Large](Build-14/1320x2868/03-answer.png) | [Medium](Build-14/1206x2622/03-answer.png) |
+| 5 | Sources and uncertainties | Check the sources. | [Large](Build-14/1320x2868/04-sources.png) | [Medium](Build-14/1206x2622/04-sources.png) |
+| 6 | Voice picker | Choose from seven voices. | [Large](Build-14/1320x2868/05-voices.png) | [Medium](Build-14/1206x2622/05-voices.png) |
 
-From the repository root, choose an idle booted iPhone simulator with the latest Debug build installed. Set DEVICE to that simulator’s UDID. Capture each size into its own new directory. The script launches only a build with the offline preview and will terminate its prior session.
+The opening shot uses the complete first-run screen. The waveform sits 65% up from the bottom and the caption fits below the controls. The remaining shots frame crops of the native UI on alternating blue backgrounds. Each size uses its own [native captures](../captures/Build-14). The offline edition uses fictional publishers and stories. Compare the signed release with these screens before uploading. The two older five-image folders date from December 13 and include retired features.
+
+## Reproduce the gallery
+
+From the repository root, use an idle, booted simulator with the corresponding Debug build installed. Set DEVICE to its UDID and SIZE to either 1320x2868 or 1206x2622. The capture script uses the offline edition and terminates the prior simulator app session. Repeat the capture command with the other simulator and size before rendering.
 
 ```sh
-ios/capture-screenshots.sh "$DEVICE" "/private/tmp/FlowPathNews-$DEVICE"
+ios/capture-screenshots.sh "$DEVICE" "/private/tmp/FlowPathNews-captures/$SIZE"
+swift ios/StoreGallery.swift /private/tmp/FlowPathNews-captures /private/tmp/FlowPathNews-listing
 ```
 
-For the two sizes used in FilmPulse, check portrait PNGs at 1320 × 2868 and 1206 × 2622 pixels. Inspect the status bar, top and bottom safe areas, content, font scaling, dates, and whether each PNG is opaque. Recheck [Apple's screenshot specifications](https://developer.apple.com/help/app-store-connect/reference/app-information/screenshot-specifications/) at submission time.
+Check for animation frames, cropped text, dates, spelling and crisp edges on both sizes. Inspect every file with `sips -g pixelWidth -g pixelHeight -g hasAlpha`. Check [Apple’s screenshot specifications](https://developer.apple.com/help/app-store-connect/reference/app-information/screenshot-specifications/) before publishing.
 
-## Local review set
+## App icon
 
-[View all ten images](../preview.html) in the local product-page preview. These are December 13 simulator captures using the app's own native views with the offline edition. They include a fictional solar energy story. The third view shows an expanded path and its assumptions. Check the status bar, narrative and screenshot order against the final release build before any upload.
-
-| View | iPhone 18 Pro Max | iPhone 18 Pro |
-| --- | --- | --- |
-| Briefing | [Large](1320x2868/01-briefing.png) | [Medium](1206x2622/01-briefing.png) |
-| Story | [Large](1320x2868/02-story.png) | [Medium](1206x2622/02-story.png) |
-| Possible path | [Large](1320x2868/03-explore.png) | [Medium](1206x2622/03-explore.png) |
-| Comparison | [Large](1320x2868/04-comparison.png) | [Medium](1206x2622/04-comparison.png) |
-| Voice selection | [Large](1320x2868/05-voices.png) | [Medium](1206x2622/05-voices.png) |
+The [1024 × 1024 opaque master](../../../../ios/FlowPathNews/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png) is the source for the iOS app icon. [Xcode builds the additional sizes](https://developer.apple.com/documentation/xcode/configuring-your-app-icon). The [40, 58, 60, 80, 87, 120 and 180 px previews](../icons) are for visual checks outside the asset catalog. The icon travels with the signed build. Keep the contact sheet, icon proofs and source captures out of the screenshot slots.

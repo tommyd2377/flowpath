@@ -263,6 +263,61 @@ final class NewsUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["THE STORY"].waitForExistence(timeout: 5))
     }
 
+    func testMarkIssueReviewAndDiscardWithoutSending() {
+        let conversation = app.buttons["conversation"]
+        conversation.tap()
+        let flag = app.buttons["mark-support-issue"]
+        XCTAssertTrue(flag.waitForExistence(timeout: 5))
+        flag.tap()
+        XCTAssertFalse(flag.isEnabled)
+        XCTAssertEqual(conversation.label, "End conversation")
+        XCTAssertFalse(app.buttons["review-issue"].exists)
+        conversation.tap()
+        let review = app.buttons["review-issue"]
+        XCTAssertTrue(review.waitForExistence(timeout: 5))
+        review.tap()
+        let preview = app.staticTexts["issue-preview"].firstMatch
+        XCTAssertTrue(preview.waitForExistence(timeout: 5))
+        XCTAssertTrue(preview.label.contains("Ended by user"))
+        let details = app.switches["issue-details"].firstMatch
+        details.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).tap()
+        XCTAssertFalse(preview.label.contains("Ended by user"))
+        app.buttons["discard-issue"].tap()
+        app.navigationBars.buttons["Done"].tap()
+        XCTAssertTrue(review.waitForNonExistence(timeout: 5))
+    }
+
+    func testAboutIssueWithoutVoice() {
+        app.buttons["about"].tap()
+        app.buttons["report-issue"].tap()
+        XCTAssertTrue(app.navigationBars["Report an issue"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.switches["issue-details"].firstMatch.exists)
+        XCTAssertEqual(app.staticTexts["issue-recipient"].firstMatch.label, "flowpathsupport@icloud.com")
+        XCTAssertTrue(app.buttons["copy-issue"].exists)
+        let field = app.descendants(matching: .any)["issue-note"].firstMatch
+        field.tap()
+        field.typeText("A headline wrapped incorrectly.")
+        app.buttons["issue-keyboard-done"].tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 3))
+        XCTAssertTrue(app.staticTexts["issue-preview"].firstMatch.label.contains("A headline wrapped incorrectly."))
+    }
+
+    func testMarkIssueAfterDisconnectRequiresOptIn() {
+        let conversation = app.buttons["conversation"]
+        conversation.tap()
+        conversation.tap()
+        app.buttons["about"].tap()
+        app.buttons["report-issue"].tap()
+        let details = app.switches["issue-details"].firstMatch
+        XCTAssertTrue(details.waitForExistence(timeout: 5))
+        let preview = app.staticTexts["issue-preview"].firstMatch
+        XCTAssertFalse(preview.label.contains("Ended by user"))
+        details.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).tap()
+        XCTAssertTrue(preview.label.contains("Ended by user"))
+        app.buttons["discard-issue"].tap()
+        XCTAssertTrue(details.waitForNonExistence(timeout: 5))
+    }
+
     func testMarkIssueIsOptInAndSeparateFromEndConversation() {
         app.buttons["conversation"].tap()
         XCTAssertFalse(app.buttons["mark-issue"].exists)

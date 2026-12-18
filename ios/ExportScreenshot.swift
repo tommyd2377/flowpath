@@ -21,7 +21,7 @@ for row in stride(from: image.height / 6, to: image.height * 9 / 10, by: 4) {
         if data[(row * image.width + x) * 4 + 1] > 110 { light += 1 }
     }
 }
-guard light > 400, let frame = context.makeImage(),
+guard light > 1100, let frame = context.makeImage(),
       let output = CGImageDestinationCreateWithURL(target, UTType.png.identifier as CFString, 1, nil) else { exit(1) }
 CGImageDestinationAddImage(output, frame, nil)
 guard CGImageDestinationFinalize(output) else { exit(1) }

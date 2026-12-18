@@ -1,5 +1,11 @@
 # iPhone release testing
 
+## December 18, 2026 · 1.0 (14) local checks
+
+- The unsigned Release build includes AppIcon, version 1.0 (14) and both permission explanations. Verify the signed archive and successful processing separately.
+- All 45 unit tests and 10 selected offline UI tests passed, including the public report preview, recipient, interview and opening waveform. SwiftUI logged one invalid frame dimension warning in the interview settings test. Recheck that screen on a device.
+- Confirm delivery to the monitored support alias and verify the Mail and copy flows on an iPhone before submission. No email was sent during offline testing.
+
 ## December 14, 2026 · 1.0 (5) device check
 
 - The paired iPhone 16e reported build 4 before the in-place installation and build 5 afterward. The Release signature passed verification. The install did not launch the app or upload it to Apple.
@@ -38,31 +44,31 @@
 
 ## TestFlight information
 
-Apple saved the English (U.S.) beta description below and it matched after a reload. The build-specific testing instructions remain local until a build is uploaded. The offline iPhone 18 Pro run passed four model tests and four UI tests, including the two About link checks.
+The earlier beta description was saved on December 13. The text below is proposed for build 14.
 
 ### Beta description
 
-FlowPath News lets you talk through a current news briefing. Choose one of seven AI voices, ask about a story, compare possible outcomes and follow links to the reporting. The app needs an internet connection. No account is required.
+Ask a question in the middle of your morning briefing. FlowPath News lets you talk through U.S. and world headlines with an AI news analyst, compare answers with the reporting, and choose from seven voices. A short, optional interview sets your topics and pace. You can also read without the microphone. Internet access is required. No sign-in is needed.
 
 ### What to test
 
-1. Open a story. Confirm you can read the briefing and preview voices before granting microphone access.
-2. Choose a voice and turn on live captions. Tap the waveform, review the sharing prompt and allow microphone access. Ask “What happened in this story?” Check that the reply refers to the headline you chose.
-3. Interrupt with “Give me the short version.” Then open a possible next step and ask “What would have to happen for this to play out?” Check whether the answer follows the path now on screen.
-4. Tap the waveform to stop. Start another conversation, then put the app in the background. Confirm that the microphone stops and the app waits for you to start again.
-5. Try again on headphones if available. If something fails, include the build, iPhone model, iOS version, audio route, the screen you were on and what you expected. Leave out private audio and personal details.
+1. Try the optional interview or skip ahead to the briefing. Check that you can change your preferences under About → Your Briefing.
+2. Choose a voice, preview it and enable live captions. Start with a headline and ask “What changed today?” Check that the reply follows the highlighted story.
+3. Interrupt with “Give me the short version.” Then ask a deeper question and swipe through Story, Answer and Sources. Ask to go back to all stories.
+4. Tap the flag during a news conversation. End the conversation and review your mark. Try hiding the technical details, copying the preview and discarding the mark. Leave personal information out of any notes.
+5. Try Continue conversation and Start fresh. Check that leaving the app stops the microphone. Repeat with headphones if available.
 
 ## Private walkthrough for review
 
-After confirming the candidate on a real iPhone, record a short uninterrupted walkthrough with unrelated notifications hidden. Start on the Home Screen, open the app, show the live briefing and voice picker, select a story, show the consent prompts, ask a question, interrupt, compare paths and stop the session. Include a source and the About controls. Check that the recording shows the interactions and captures intelligible audio before relying on it. Keep personal information out of the recording. Re-record if the submitted build changes what a reviewer will see.
+After confirming the candidate on a real iPhone, record a short uninterrupted walkthrough with unrelated notifications hidden. Start on the Home Screen, open the app, show the live briefing and voice picker, select a story, show the consent prompts, ask a question, interrupt, show a follow-up answer and stop the session. Include a source and the About controls. Check that the recording shows the interactions and captures intelligible audio before relying on it. Keep personal information out of the recording. Re-record if the submitted build changes what a reviewer will see.
 
 ## Device checks
 
 - Repeat installation and version verification for any new candidate, including the processed TestFlight build.
 - Check first launch, consent acceptance and refusal, microphone permission acceptance and denial, and recovery through Settings.
-- Load the briefing, open and refresh stories, explore paths, return to the list and open source links.
+- Load the briefing, open and refresh stories, explore answers, return to the list and open source links.
 - Preview each available voice, select one, start a session and verify the selected voice.
-- Test speech recognition, an interruption, and voice awareness of the visible story and current path.
+- Test speech recognition, an interruption, and voice awareness of the visible story and current panel.
 - During a reply, use both side buttons to adjust the voice. Listen for volume changes while quiet and when interrupting. Repeat with Bluetooth headphones. Confirm a voice session never asks for camera access.
 - Check waveform motion while idle, connecting, talking and scrolling through stories. With Reduce Motion enabled, check that the wave stays in place.
 - End and restart a session. Verify the inactivity and maximum-duration limits, while noting any earlier provider cutoff.
