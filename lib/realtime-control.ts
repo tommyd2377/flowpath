@@ -7,7 +7,7 @@ import type { LiveAudioState } from './gpt-live/protocol';
 import { DetailTargetSchema, ScrollArgsSchema, catalogScreenReady, pathScreenReady, screenContextKey, type ScreenReport, type ScreenRequest, type ScreenSnapshot, type ScrollArgs } from './screen-contracts';
 import { SINGLE_CARD_INSTRUCTIONS, SINGLE_CARD_TOOLS, VOICE_INSTRUCTIONS, VOICE_TOOLS, type ExplorationBackend, type VoiceControl, type VoiceControlOptions, type VoiceStatus } from './voice-tools';
 import { createInterviewControl } from './briefing-interview';
-import { iphoneNavigation, storyReference, wantsMoreHeadlines } from './iphone-navigation';
+import { iphoneNavigation, storyReference, unansweredRequest, voiceCheckIn, wantsMoreHeadlines } from './iphone-navigation';
 import { iphoneEngagement } from './iphone-engagement';
 import { displayResult, emptyDisplay, InsightSchema, ResearchDisplaySchema, type ExplorationAction, type ExplorationDisplay, type ResearchDisplay } from './visual-contracts';
 import { storyCatalogMetadata, toStoryHeadline, type CuratedStory } from './story-contracts';
@@ -108,44 +108,72 @@ export function createRealtimeControl(options: Options): VoiceControl {
   };
   let freshSpeech = '', question = '', lastSpeechEnd = -1, reply = '';
   let commandTimer: ReturnType<typeof setTimeout> | undefined;
+  let replyTimer: ReturnType<typeof setTimeout> | undefined;
+  let recoveredQuestions = 0;
   let turn = 0;
   let lastHeadlineRequestAt = 0;
   function clearSpeech(reason?: string) {
     clearTimeout(commandTimer);
+    clearTimeout(replyTimer);
     const command = iphoneNavigation(freshSpeech);
     if (reason && command) trace('navigation skipped', { action: command.name, reason });
     freshSpeech = ''; question = ''; reply = ''; lastSpeechEnd = -1;
+  }
+  function suggestReconnect() {
+    if (closed || live.audio.outputActive || live.audio.inputActive || live.busy || pending || openingPending) return;
+    trace('voice reply missing', { reason: 'no response to speech' });
+    emit({ type: 'research', revision, busy: false, message: 'Voice isn’t responding. Tap End conversation, then Continue conversation to reconnect.' });
+  }
+  function checkIn(working: boolean) {
+    if (!voiceCheckIn(freshSpeech, working)) return;
+    const answered = reply.trim().length > 0;
+    clearSpeech();
+    trace('voice check-in', { turnId: String(turn), status: working ? 'task preserved' : 'listening' });
+    if (answered) return '';
+    // If even this short reply produces no speech, give the phone a visible
+    // recovery option. Never reconnect or run a second search automatically.
+    replyTimer = setTimeout(suggestReconnect, 6000);
+    replyTimer.unref?.();
+    if (!working) return 'I’m here. What would you like to do?';
+    if (searchStage === 'searching') return 'I’m still checking the sources for your question.';
+    if (searchStage === 'summarizing') return 'I have the search results and I’m preparing your answer.';
+    return 'I’m still working on your last request.';
   }
   function scheduleCommand() {
     clearTimeout(commandTimer);
     const command = iphoneNavigation(freshSpeech);
     if (closed || !freshSpeech.trim()) return;
-    if (!command) {
-      if (options.diagnostics) {
-        commandTimer = setTimeout(() => trace('speech pending', { reason: 'no standalone command or handoff yet' }), 1200);
-        commandTimer.unref?.();
-      }
-      return;
-    }
+    const checking = !command && voiceCheckIn(freshSpeech, live.busy);
+    const questionFallback = !command && !checking && unansweredRequest(freshSpeech);
     const target = screenContextKey(display);
     const focus = display.spotlightStoryId;
     const catalog = display.storyCatalogId;
-    // Only a complete standalone command may run without a model handoff.
-    // Later words (including "and ...") replace the candidate before execution.
+    // Debounce complete commands first. Give ordinary speech more time for
+    // Live to respond. New fragments and manual actions cancel the timer.
     commandTimer = setTimeout(() => {
       if (closed) return;
       if (target !== screenContextKey(display) || catalog !== display.storyCatalogId ||
-          (command.name === 'choose_story' && command.args.number === undefined && focus !== display.spotlightStoryId) || observedScreen?.screen.hidden) {
+          (command?.name === 'choose_story' && command.args.number === undefined && focus !== display.spotlightStoryId) || observedScreen?.screen.hidden) {
         clearSpeech('screen changed or hidden');
         live.discardPendingSpeech();
         return;
       }
       if (live.audio.inputActive) {
-        trace('navigation deferred', { action: command.name, reason: 'user still speaking' });
+        trace('navigation deferred', { action: command?.name ?? 'speech', reason: 'user still speaking' });
         return;
       }
-      if (!live.dispatchRecognizedCommand()) trace('navigation skipped', { action: command.name, reason: 'turn already claimed' });
-    }, 650);
+      if (!command) {
+        if (reply.trim() || live.audio.outputActive) return;
+        if (!checking && (!questionFallback || live.busy)) {
+          trace('speech pending', { reason: 'no standalone command or handoff yet' });
+          return;
+        }
+        if (questionFallback && recoveredQuestions >= 3) return suggestReconnect();
+        if (checking && !voiceCheckIn(freshSpeech, live.busy)) return;
+      }
+      if (!live.dispatchRecognizedCommand()) trace('navigation skipped', { action: command?.name ?? 'speech', reason: 'turn already claimed' });
+      else if (questionFallback) recoveredQuestions++;
+    }, command ? 650 : questionFallback ? 3200 : 1200);
     commandTimer.unref?.();
   }
   const screenFields = (screen?: ScreenSnapshot): Record<string, string> => screen ? {
@@ -732,6 +760,7 @@ export function createRealtimeControl(options: Options): VoiceControl {
     onUsage: usage => { emit({ type: 'usage', ...usage }); },
     onTaskError: message => trace('voice task failed', { turnId: String(turn), reason: message }),
     onLateDelegation: () => trace('handoff ignored', { turnId: String(turn), reason: 'speech already handled or superseded' }),
+    checkIn: options.singleCard ? checkIn : undefined,
     // Narrating the app-owned guide must not start a fresh backend job from
     // the same old user request. A new user transcript unlocks delegation.
     acceptDelegation: () => guidedRequestVersion === undefined || userTranscriptVersion > guidedRequestVersion,
@@ -743,6 +772,7 @@ export function createRealtimeControl(options: Options): VoiceControl {
     },
     onTranscript: fragment => {
       emit({ type: 'caption', fragment });
+      if (fragment.delta.trim()) clearTimeout(replyTimer);
       if (options.singleCard && fragment.role === 'assistant' && freshSpeech) reply = (reply + fragment.delta).slice(0, 100);
       if (options.singleCard && fragment.role === 'user') {
         // A short acknowledgment can overlap the middle of a user's command.
@@ -774,7 +804,7 @@ export function createRealtimeControl(options: Options): VoiceControl {
       if (command?.name === 'choose_story' && !display.spotlightStoryId && story && /\b(?:bring|pull) it up\b/i.test(freshSpeech)) {
         command = { name: 'return_to_story', args: {} };
       }
-      const spoken = question;
+      const spoken = local && !command ? freshSpeech : question;
       clearSpeech();
       const onList = options.singleCard && display.view === 'stories';
       const readMoreHeadlines = onList && wantsMoreHeadlines(spoken);
@@ -802,8 +832,8 @@ export function createRealtimeControl(options: Options): VoiceControl {
         return { text: 'I may have missed your request for more headlines. ' + (titles?.length
           ? 'Here’s what’s on screen. ' + titles.join('. ') : 'I couldn’t verify which headlines are on screen.') };
       }
-      trace('speech routed', { turnId, action: command?.name ?? 'analyst', reason: local ? 'standalone transcript' : 'voice handoff' });
-      if (local && !command) return { text: '', silent: true };
+      trace('speech routed', { turnId, action: command?.name ?? 'analyst', reason: !local ? 'voice handoff' : command ? 'standalone transcript' : 'unanswered question' });
+      if (local && !command && !unansweredRequest(spoken)) return { text: '', silent: true };
       let focusedAtStart: string | undefined;
       let followUpResearch: ResearchDisplay | undefined;
       // A search and its synthesis are one answer. Hold only this turn's fields,
@@ -841,7 +871,7 @@ export function createRealtimeControl(options: Options): VoiceControl {
           throw error;
         }
       };
-      if ((engagement === 'deeper' && !local) || engagement === 'sources') {
+      if (engagement === 'deeper' || engagement === 'sources') {
         const opened = number ? await openNumbered(number, signal, turnId)
           : await openFocused(focusedId, signal, turnId) ? focusedId : undefined;
         if (!opened) {
@@ -996,7 +1026,7 @@ export function createRealtimeControl(options: Options): VoiceControl {
           cancelOffer(); stopWalkthrough(true);
         }
       }
-      if (state.outputActive) { storyAudioHeard = Boolean(story); clearTimeout(offerTimer); offerTimer = undefined; }
+      if (state.outputActive) { storyAudioHeard = Boolean(story); clearTimeout(replyTimer); clearTimeout(offerTimer); offerTimer = undefined; }
       walkthrough.observeAudio(state);
       if (briefing?.spoken && state.outputActive) briefing.heard = true;
       // Acoustic quiet is a presentation heuristic, never backend completion.

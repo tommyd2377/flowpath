@@ -23,10 +23,34 @@ export function storyReference(text: string) {
 
 type Navigation = { name: 'show_stories' | 'return_to_story' | 'browse'; args: Record<string, never> } | { name: 'choose_story'; args: { number?: number } } | { name: 'scroll_page'; args: ScrollArgs };
 
+// Match the whole utterance. A greeting followed by a new task must still
+// interrupt the previous answer. Ignore punctuation split across turns.
+export function voiceCheckIn(transcript: string, working: boolean) {
+  const text = transcript.toLowerCase().replace(/’/g, "'").replace(/\[[^\]]*\]/g, ' ')
+    .replace(/[^a-z0-9']+/g, ' ').trim().replace(/^(?:(?:and|um|uh|well|hey|hello|okay|or|so) (?!there$))+/, '');
+  if (/^(?:hi|hey|hello|(?:hi|hey|hello) there|are you (?:still )?(?:here|there|listening|working)|can you (?:still )?hear me|did you hear me|did you (?:just )?(?:completely )?stop(?: working)?(?: now)?)$/.test(text)) return true;
+  if (/^(?:are you (?:here|there) )?(?:i can'?t hear you|(?:(?:i'm|i am) not [a-z]+ ){0,2}(?:i'm|i am) not hearing (?:anything|from you|you))$/.test(text)) return true;
+  if (!working) return false;
+  const status = text.replace(/^(?:i'm|i am) (?:still )?waiting(?: for you)?\b\s*/, '');
+  return (!status && !!text) || /^(?:what did you (?:find(?: out)?|learn)|any (?:news|updates?|results?)|are you (?:still )?(?:looking|searching|checking)(?: (?:it up|on that))?|how(?:'s| is) (?:it|that) going)$/.test(status);
+}
+
+// A complete, unanswered news question can use the ordinary analyst once
+// when Live never delegates. Don't infer a task from noises or backchannels.
+export function unansweredRequest(transcript: string) {
+  const text = transcript.toLowerCase().replace(/\[[^\]]*\]/g, ' ').replace(/[’]/g, "'")
+    .replace(/[^a-z0-9']+/g, ' ').trim().replace(/^(?:(?:and|um|uh|well|hey|okay|so|please|all right) )+/, '');
+  return text.length >= 12 && !/\b(?:don't|do not|never|stop|cancel|are you there|did you hear me|go back|scroll|take me back)\b/.test(text)
+    && /^(?:what(?:'s| are| is| did| does| do| will| happened| was| were)|when|why|where|who|how|explain|compare|tell me|give me|look up|search for|can you|could you|would you|i (?:want to|wanna) (?:understand|know))\s+\S/.test(text);
+}
+
 // Only unambiguous, standalone imperatives get the fast path. Questions about a
 // past action, negations and requests with a second task need the full context.
 export function iphoneNavigation(transcript: string): Navigation | undefined {
   if (transcript.length > 240) return;
+  // An acknowledgment question can precede an explicit correction. Other
+  // questions and earlier actions remain subject to the compound guard.
+  transcript = transcript.replace(/^[\s.?!…]+/, '').replace(/^did you hear me\?\s*(?=(?:i said|i meant)\b)/i, '');
   // Transcription can retain an earlier sentence, breath markers and fillers.
   // Only consider a final standalone imperative and reject quoted speech.
   if (/["“”‘]/.test(transcript) || /\?.+\S/.test(transcript)) return;
@@ -34,7 +58,8 @@ export function iphoneNavigation(transcript: string): Navigation | undefined {
     .replace(/[’]/g, "'").replace(/\?\s*$/, '').split(/[.!…]+/).map(part => part.trim()).filter(Boolean);
   if (parts.length > 1 && /\b(?:don'?t|do not|never|not|did you|did i|should i|whether|if|scroll|open|show|go back|take me|return)\b/.test(parts.slice(0, -1).join(' '))) return;
   const words = (parts.at(-1) ?? '').replace(/[,]/g, ' ').replace(/\s+/g, ' ').trim()
-    .replace(/^(?:(?:you know|let's|lets|let us|okay|ok|all right|alright|yeah|yes|please|just|um|uh|wait|can you|could you|would you|no i said|i said|no i meant|i meant) )+/, '')
+    .replace(/^(?:(?:you know|let's|lets|let us|okay|ok|all right|alright|hey|yeah|yes|please|just|at least|um|uh|wait|can you|could you|would you|no i said|i said|no i meant|i meant) )+/, '')
+    .replace(/^let me (?=go back\b)/, '')
     .replace(/(?: please| i said)$/, '');
   if (/^(?:(?:go |take me |bring me |get me |switch |scroll )?back to|return to|switch to) (?:the |that )?(?:main |original |previous |last )?(?:story|article)(?: we were (?:just )?(?:reading|looking at|talking about))?$/.test(words)
     || /^(?:(?:bring|put|get) it back(?: (?:up|on (?:the |my )?screen))?|(?:show(?: me)?|bring up|reopen) (?:the |that )?(?:original|main|previous|last) (?:article|story))$/.test(words)) {
@@ -55,7 +80,7 @@ export function iphoneNavigation(transcript: string): Navigation | undefined {
     || /^(?:(?:bring|pull) (?:it|that|this) up|show me (?:the |that )(?:story|article))$/.test(words)) {
     return { name: 'choose_story', args: {} };
   }
-  if (/^(?:go back |back )?(?:(?:go |take me |bring me |get me )?back to |(?:return|go|take me) to |show (?:me )?)(?:all )?(?:the )?(?:news )?(?:articles|stories|headlines|briefing|story list|article list|list of (?:articles|stories))$/.test(words)
+  if (/^(?:go back |back )?(?:(?:go |take me |bring me |get me )?back to |(?:return|go|take me) to |show (?:me )?)(?:all )?(?:the )?(?:main |news )?(?:articles|stories|headlines|briefing|story list|article list|list of (?:articles|stories))$/.test(words)
     || /^(?:go back|take me back|back|all stories|all articles|back to the list)$/.test(words)) {
     return { name: 'show_stories', args: {} };
   }
@@ -65,7 +90,7 @@ export function iphoneNavigation(transcript: string): Navigation | undefined {
   }
   const edge = /^(?:scroll|go|take me|jump)(?: back)?(?: up| down)?(?: all the way)?(?: to)?(?: the)? (top|bottom)(?: of the (?:page|story|article|list))?$/.exec(words);
   if (edge) return { name: 'scroll_page', args: { direction: edge[1] === 'top' ? 'top' : 'bottom' } };
-  if (/^(?:show(?: me)?|open|scroll to|go to|take me to)(?: the)? (?:sources|reporting and sources)$/.test(words)) {
+  if (/^(?:show(?: me)?|(?:can i )?see|open|scroll to|go to|take me to)(?: the| your)? (?:sources|reporting and sources)$/.test(words)) {
     return { name: 'scroll_page', args: { direction: 'section', section: 'EvidencePanel' } };
   }
   if (/^(?:(?:go|scroll) to (?:the )?)?(?:next|previous) section$/.test(words)) {

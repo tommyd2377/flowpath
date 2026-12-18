@@ -5,6 +5,8 @@ export type LiveSocket = Pick<WebSocket, 'readyState' | 'send' | 'close' | 'term
 export type LiveRuntimeOptions = {
   sessionId: string; apiKey: string; history?: LiveHistory; signal?: AbortSignal;
   acceptDelegation?: (id: string) => boolean;
+  // A liveness or progress question can be answered alongside an active job.
+  checkIn?: (busy: boolean) => string | undefined;
   delegate: (context: { transcripts: LiveTranscript[]; history: LiveHistory; report: (kind: 'thinking' | 'commentary', text: string) => void }, signal: AbortSignal, local: boolean) => Promise<{ text: string; silent?: boolean }>;
   onTranscript?: (fragment: LiveTranscript) => void;
   onLateDelegation?: () => void;
@@ -44,7 +46,7 @@ export function createLiveRuntime(options: LiveRuntimeOptions) {
   let audio: LiveAudioState = { inputActive: false, outputActive: false };
   const transcripts: LiveTranscript[] = [];
   let userFragments = 0, dispatchedFragments = 0, reservedFragments = 0;
-  let handledLocally = 0, nextSpeechStart: number | undefined;
+  let handledLocally = 0, nextSpeechStart: number | undefined, handoff = 0;
   const seen = new Set<string>(), delegations = new Set<string>();
   let resolveReady!: () => void, rejectReady!: (error: Error) => void, resolveClosed!: (usage: LiveUsage) => void;
   const ready = new Promise<void>((resolve, reject) => { resolveReady = resolve; rejectReady = reject; });
@@ -94,15 +96,36 @@ export function createLiveRuntime(options: LiveRuntimeOptions) {
   function abort() { void close(); }
   async function run(id: string | null, offset?: number) {
     if (!enabled || closing) { if (id) pending = { id, offset }; return; }
+    const attempt = ++handoff;
+    let waited = false;
+    // Never abort a running search on a handoff alone. Wait for its words
+    // before distinguishing a check-in from a genuine change of task.
+    if (options.checkIn && id) {
+      const last = transcripts.findLast(item => item.role === 'user' && item.delta.trim());
+      const late = offset !== undefined && last && offset > last.end_ms + 150;
+      if (late || audio.inputActive || (task && userFragments <= dispatchedFragments && handledLocally !== userFragments)) {
+        const priorEpoch = epoch;
+        // A check-in can arrive before its entire transcript. Keep the original
+        // job alive while waiting, without reserving or replaying its input.
+        const grace = userFragments <= dispatchedFragments && task ? 900 : 350;
+        await new Promise<void>(resolve => setTimeout(resolve, grace));
+        if (closing || priorEpoch !== epoch || attempt !== handoff) return;
+        waited = true;
+      }
+      if (task && userFragments <= dispatchedFragments) {
+        options.onLateDelegation?.();
+        return;
+      }
+    }
     // A delayed handoff must not cancel a command while the phone is acknowledging it.
     // Another handoff can precede the NEXT transcript. Give it the usual grace period
     // without claiming any speech until its timestamp matches the new utterance.
     if (id && handledLocally > 0) {
-      if (handledLocally === userFragments && offset !== undefined &&
+      if (!waited && handledLocally === userFragments && offset !== undefined &&
           offset > (transcripts.findLast(item => item.role === 'user')?.end_ms ?? 0) + 150) {
         const priorEpoch = epoch;
         await new Promise<void>(resolve => setTimeout(resolve, 350));
-        if (closing || priorEpoch !== epoch) return;
+        if (closing || priorEpoch !== epoch || attempt !== handoff) return;
       }
       if (handledLocally === userFragments ||
           (offset !== undefined && nextSpeechStart !== undefined && offset < nextSpeechStart)) {
@@ -118,6 +141,14 @@ export function createLiveRuntime(options: LiveRuntimeOptions) {
     // gap indicates that recent transcript fragments might still be in flight.
     const transcriptMayBeLate = offset !== undefined && latestUser !== undefined && offset - latestUser.end_ms > 150;
     if (id && !needsTranscript && options.acceptDelegation?.(id) === false) return;
+    if (!needsTranscript && options.checkIn) {
+      const response = options.checkIn(!!task);
+      if (response !== undefined) {
+        handledLocally = dispatchedFragments = userFragments;
+        append('commentary', response, id);
+        return;
+      }
+    }
     task?.abort();
     const previousReservation = reservedFragments;
     reservedFragments = userFragments;
@@ -129,7 +160,7 @@ export function createLiveRuntime(options: LiveRuntimeOptions) {
     signal.addEventListener('abort', rejectAbort, { once: true });
     options.onBusy?.(true);
     try {
-      if (needsTranscript || transcriptMayBeLate || audio.inputActive) {
+      if (!waited && (needsTranscript || transcriptMayBeLate || audio.inputActive)) {
         await Promise.race([new Promise<void>(resolve => setTimeout(resolve, 350)), aborted]);
         signal.throwIfAborted();
         if (id && needsTranscript && options.acceptDelegation?.(id) === false) return;

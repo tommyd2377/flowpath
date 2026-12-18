@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { iphoneNavigation, storyReference, wantsMoreHeadlines } from '../lib/iphone-navigation';
+import { iphoneNavigation, storyReference, unansweredRequest, voiceCheckIn, wantsMoreHeadlines } from '../lib/iphone-navigation';
 
 test('engagement recognizes a single numbered reference and avoids guessing between stories', () => {
   assert.equal(storyReference('Go deeper on story two'), 2);
@@ -51,6 +51,40 @@ test('spoken fillers and a separate preceding sentence permit a clear return com
     'I wonder if we should go back to all stories',
     'Scroll down. Go back to all stories',
   ]) assert.equal(iphoneNavigation(phrase), undefined, phrase);
+});
+
+test('recognizes conversational corrections without accepting compound actions', () => {
+  for (const phrase of [
+    'Alright, I want another topic. Go back to the main headlines',
+    'Did you hear me? I said take me back to the main headlines',
+    '? Okay. Can you at least go back to all the articles',
+    'Hey, could you please take me back to the main headlines?',
+    '... Um, could you please return to the news stories?',
+  ]) assert.deepEqual(iphoneNavigation(phrase), { name: 'show_stories', args: {} }, phrase);
+  assert.deepEqual(iphoneNavigation('Please let me go back to the article'), { name: 'return_to_story', args: {} });
+  assert.deepEqual(iphoneNavigation('Can I see your sources please?'), { name: 'scroll_page', args: { direction: 'section', section: 'EvidencePanel' } });
+  for (const phrase of ['Did you hear me? Do not go back to the main headlines',
+    'Did you go back? I said go back to the headlines',
+    'Scroll up. Go back to the main headlines',
+    'Go back to the main headlines and open story five']) {
+    assert.equal(iphoneNavigation(phrase), undefined, phrase);
+  }
+});
+
+test('check-ins preserve work without swallowing new questions or commands', () => {
+  for (const text of ['Hi', 'Are you still listening?', '? Did you stop working?', 'I can’t hear you']) {
+    assert.ok(voiceCheckIn(text, false), text);
+  }
+  for (const text of ['Any results?', 'What did you learn?', "I'm waiting for you. What did you find?"]) {
+    assert.equal(voiceCheckIn(text, true), true, text);
+    assert.equal(voiceCheckIn(text, false), false, text);
+  }
+  for (const text of ['Hey, go back', 'Hello, why is that?', 'What did you find about the storm?', '[sigh]']) {
+    assert.equal(voiceCheckIn(text, true), false, text);
+  }
+  for (const text of ['[breath]', 'No', 'Can you go back and scroll down?', 'Please don’t search again']) {
+    assert.equal(unansweredRequest(text), false, text);
+  }
 });
 
 test('recognizes conversational standalone commands', () => {

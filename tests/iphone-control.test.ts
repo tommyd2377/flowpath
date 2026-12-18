@@ -399,6 +399,101 @@ test('a pause in a wider request keeps the comparison, excludes code-only rows a
   assert.match(JSON.stringify(h.requests[1].input), /2020, 2023/);
 });
 
+test('delegated and unprompted check-ins preserve one search while actual navigation cancels it', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  for (const leave of [false, true]) {
+    const question = 'What changed in the proposal?';
+    const result = { kind: 'web_research', status: 'supported', question, researchedAt: new Date().toISOString(),
+      findings: [{ text: 'New evidence', sourceIds: [] }], implications: [], uncertainties: [], sources: [] };
+    let finish!: (value: typeof result) => void, signal!: AbortSignal;
+    const pending = new Promise<typeof result>(resolve => { finish = resolve; });
+    const h = await setup({ diagnostics: false, output: [liveTool('search_web', { question })],
+      overrides: { search: async (_, _query, task) => { signal = task!; return pending; } } });
+    t.after(() => h.control.close());
+    h.control.selectStory(catalog.items[0].id); await turns();
+    h.socket.user(question); await turns();
+    confirm(h, lastRequest(h), 'exploration'); await turns();
+    h.socket.sent.length = 0;
+    const say = (delta: string, start: number) => h.socket.frame({ type: 'session.input_transcript.delta', delta, start_ms: start, end_ms: start + 100 });
+    say('I’m still waiting.', 3000); say(' What did you find?', 3300);
+    t.mock.timers.tick(1500); await turns();
+    assert.ok(h.socket.sent.some(e => String(e.content).includes('checking the sources')));
+    say('Hello?', 6000);
+    h.socket.frame({ type: 'session.delegation.created', offset_ms: 6100, delegation: { id: 'check', target: 'client' } });
+    await turns();
+    assert.ok(h.socket.sent.some(e => e.delegation_id === 'check' && String(e.content).includes('checking the sources')));
+    h.socket.frame({ type: 'session.delegation.created', offset_ms: 8200, delegation: { id: 'early', target: 'client' } });
+    t.mock.timers.tick(500); await turns();
+    say('? Are you there', 8000); t.mock.timers.tick(410); await turns();
+    assert.ok(h.socket.sent.some(e => e.delegation_id === 'early' && String(e.content).includes('checking the sources')));
+    assert.equal(signal.aborted, false);
+    assert.equal(h.requests.length, 1);
+    if (leave) {
+      h.control.observeAudio?.({ inputActive: true, outputActive: false });
+      say('Hey', 15000);
+      h.socket.frame({ type: 'session.delegation.created', offset_ms: 15100, delegation: { id: 'change', target: 'client' } });
+      t.mock.timers.tick(200); await turns();
+      assert.equal(signal.aborted, false);
+      say(', can you at least go back to all the articles', 15300);
+      h.control.observeAudio?.({ inputActive: false, outputActive: false });
+      t.mock.timers.tick(700); await turns();
+      assert.equal(signal.aborted, true);
+      assert.equal(confirm(h, lastRequest(h), 'stories'), true);
+    }
+    finish(result); await turns();
+    assert.equal(h.requests.length, leave ? 1 : 2);
+    assert.equal(latestView(h).view, leave ? 'stories' : 'exploration');
+    assert.deepEqual(latestView(h).research, leave ? null : result);
+  }
+});
+
+test('an unanswered question is handled once, even when a late delegation follows', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const h = await setup({ diagnostics: false }); t.after(() => h.control.close());
+  h.control.selectStory(catalog.items[0].id); await turns();
+  h.socket.frame({ type: 'session.input_transcript.delta', delta: 'How will this affect commuters?', start_ms: 10, end_ms: 1200 });
+  t.mock.timers.tick(3300); await turns();
+  assert.equal(confirm(h, lastRequest(h), 'exploration'), true); await turns();
+  assert.equal(h.requests.length, 1);
+  h.socket.frame({ type: 'session.delegation.created', offset_ms: 1300, delegation: { id: 'late', target: 'client' } });
+  t.mock.timers.tick(5000); await turns();
+  assert.equal(h.requests.length, 1);
+  assert.equal(h.socket.sent.filter(e => e.content === 'Grounded answer.').length, 1);
+});
+
+test('an answer or a manual navigation cancels recovery for an unanswered question', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  for (const manual of [true, false]) {
+    const h = await setup(); t.after(() => h.control.close());
+    h.control.selectStory(catalog.items[0].id); await turns();
+    h.socket.frame({ type: 'session.input_transcript.delta', delta: 'Why is the ferry late?', start_ms: 10, end_ms: 1200 });
+    t.mock.timers.tick(2000); await turns();
+    if (manual) h.control.selectStory(catalog.items[1].id);
+    else h.socket.frame({ type: 'session.output_transcript.delta', delta: 'There are delays due to fog.', start_ms: 1800, end_ms: 2300 });
+    await turns(); t.mock.timers.tick(5000); await turns();
+    assert.equal(h.events.filter(e => e.type === 'screen_request').length, 0);
+    assert.equal(h.requests.length, 0);
+  }
+});
+
+test('idle check-ins get a response and a reconnect hint only when output stays silent', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  for (const mode of ['speech', 'caption', 'silent']) {
+    const h = await setup(); t.after(() => h.control.close());
+    h.socket.frame({ type: 'session.input_transcript.delta', delta: '? Are you still there?', start_ms: 0, end_ms: 400 });
+    t.mock.timers.tick(1300); await turns();
+    assert.equal(h.requests.length, 0);
+    assert.ok(h.socket.sent.some(e => String(e.content).includes('I’m here')));
+    if (mode === 'caption') h.socket.frame({ type: 'session.output_transcript.delta', delta: 'Yes', start_ms: 1900, end_ms: 2100 });
+    if (mode === 'speech') {
+      h.control.observeAudio?.({ inputActive: false, outputActive: true });
+      h.control.observeAudio?.({ inputActive: false, outputActive: false });
+    }
+    t.mock.timers.tick(6100); await turns();
+    assert.equal(h.events.some(e => e.type === 'research' && e.message.includes('reconnect')), mode === 'silent');
+  }
+});
+
 test('a search-only answer appears once and a cancelled search cannot replace the briefing', async t => {
   const question = 'What changed recently?';
   for (const cancel of [false, true]) {
