@@ -222,7 +222,7 @@ test("publishes the complete persisted catalog once with no early single-story u
   const otherStore = new StoryCatalogRepository(createClient({ url: h.url }));
   t.after(() => otherStore.close());
   assert.equal(await otherStore.claim('competing-worker', NOW), false);
-  assert.equal(await otherStore.latest('voice-stories-v4-fairgazette:gpt-6-luna'), null);
+  assert.equal(await otherStore.latest('voice-stories-v5-report-dates:gpt-6-luna'), null);
   gate.resolve(response());
   const final = await first;
   assert.equal(final.complete, true);
@@ -231,7 +231,7 @@ test("publishes the complete persisted catalog once with no early single-story u
   assert.deepEqual(joined, [final]);
   assert.deepEqual(await second, final);
   assert.equal(h.adapter.calls.length, 1);
-  assert.deepEqual((await otherStore.latest('voice-stories-v4-fairgazette:gpt-6-luna'))?.catalog, final);
+  assert.deepEqual((await otherStore.latest('voice-stories-v5-report-dates:gpt-6-luna'))?.catalog, final);
   for (const item of final.items) assert.deepEqual(await h.create(otherStore).getStoryById(item.id), item);
 });
 
@@ -345,7 +345,7 @@ test("a cooldown after an interrupted refresh identifies the prior briefing as s
   const afterExpiry = NOW + STORY_CACHE_TTL_MS + 1;
   h.setNow(afterExpiry);
   assert.equal(await h.repository.claim('interrupted', afterExpiry), true);
-  await h.repository.finish('interrupted', afterExpiry, 'voice-stories-v4-fairgazette:gpt-6-luna');
+  await h.repository.finish('interrupted', afterExpiry, 'voice-stories-v5-report-dates:gpt-6-luna');
   const saved = await h.create().getStories();
   assert.equal(saved.reusedBriefing, true);
   assert.equal(saved.briefingUpdatedAt, original.briefingUpdatedAt);
@@ -546,6 +546,18 @@ test("old Google editions are not served after the provider migration", async t 
   assert.deepEqual(result.items, []);
 });
 
+test("an existing FairGazette card stays selectable without serving its old edition on refresh", async t => {
+  const h = harness(t);
+  const prior = await createStoryCatalogService({ repository: h.repository, mode: () => "fixture", now: () => NOW }).getStories();
+  assert.equal(await h.repository.claim("old-lookup", NOW), true);
+  await h.repository.finish("old-lookup", NOW, "voice-stories-v4-fairgazette:gpt-6-luna", prior);
+  assert.deepEqual(await h.service.getStoryById(prior.items[0].id), prior.items[0]);
+  h.setNow(NOW + STORY_REFRESH_COOLDOWN_MS);
+  h.feed.getHeadlines = async () => { throw new Error("no current feed"); };
+  assert.deepEqual((await h.service.getStories()).items, []);
+  assert.equal(h.adapter.calls.length, 0);
+});
+
 test("historical Google story IDs are not selectable", async t => {
   const h = harness(t);
   const old = await createStoryCatalogService({ repository: h.repository, mode: () => "fixture", now: () => NOW }).getStories();
@@ -583,4 +595,50 @@ test("copied publisher titles and source summaries cannot become model output", 
       assert.equal(h.adapter.calls.length, 1);
     }
   }
+});
+
+test("merged coverage uses the latest report even when the model lists the older group first", async t => {
+  const h = harness(t);
+  h.feed.getHeadlines = async () => feedData([{ ...candidates[0], publishedAt: new Date(NOW - 60_000).toISOString() }, candidates[1]]);
+  h.adapter.operation = async () => ({ status: "completed", output: [], output_parsed: { stories: [
+    { title: "Transit updates", summary: "Transit routes will change.", whyItMatters: "This could affect timing.", scope: "us", memberIds: ["item-001", "item-002"] },
+  ] } });
+  const catalog = await h.service.getStories();
+  assert.equal(catalog.items[0].publishedAt, candidates[1].publishedAt);
+});
+
+test("a group with an expiring report drops out of cache, streamed editions and outage fallback without a new paid call", async t => {
+  const h = harness(t);
+  const almostOld = new Date(NOW - 24 * 60 * 60_000 + 60_000).toISOString();
+  const older = { ...candidates[0].reports[0], publishedAt: almostOld, googleNewsUrl: "https://example.org/older" };
+  h.feed.getHeadlines = async () => feedData([{ ...candidates[0], reports: [...candidates[0].reports, older] }, candidates[1]]);
+  const first = await h.service.getStories();
+  assert.equal(first.items.length, 2);
+  h.setNow(NOW + 60_000);
+  const streamed: StoryCatalogResponse[] = [];
+  const cached = await h.service.getStories(undefined, c => streamed.push(c));
+  assert.deepEqual(cached.items, [first.items[1]]);
+  assert.deepEqual(streamed, [cached]);
+  h.setNow(NOW + STORY_CACHE_TTL_MS + 1);
+  h.feed.getHeadlines = async () => { throw new Error("feed outage"); };
+  const fallback = await h.create().getStories();
+  assert.deepEqual(fallback.items, cached.items);
+  assert.equal(fallback.stale, true);
+  assert.equal(h.adapter.calls.length, 1);
+});
+
+test("a recent cache timestamp cannot keep an entirely expired briefing available", async t => {
+  const h = harness(t);
+  const publishedAt = new Date(NOW - 24 * 60 * 60_000 + 1).toISOString();
+  h.feed.getHeadlines = async () => feedData(candidates.map(item => ({
+    ...item, publishedAt, reports: item.reports.map(report => ({ ...report, publishedAt })),
+  })));
+  const first = await h.service.getStories();
+  assert.equal(first.items.length, 2);
+  h.setNow(NOW + 1);
+  const expired = await h.create().getStories();
+  assert.equal(expired.curated, false);
+  assert.deepEqual(expired.items, []);
+  assert.equal(expired.nextRefreshAt, first.nextRefreshAt);
+  assert.equal(h.adapter.calls.length, 1);
 });

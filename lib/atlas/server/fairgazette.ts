@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { z } from "zod";
 import type { HeadlineItem } from "../contracts";
 
 export type FairGazetteCandidate = {
@@ -10,7 +11,33 @@ export type FairGazetteCandidate = {
   publisherTitles: string[];
 };
 
-const ENDPOINT = "https://api.fairgazette.com/v1/stories?q=global_min_sources%3A2&limit=100";
+// The newest 100 worldwide groups can span less than an hour. Supplement them
+// with two source searches so a busy news cycle doesn't crowd out earlier reporting.
+const ENDPOINTS = [
+  [],
+  ["PBS NewsHour", "The New York Times", "ABC News", "CBS News", "NBC News", "NPR News", "CNBC Top News"],
+  ["The Guardian", "Al Jazeera English", "BBC World", "France 24", "Deutsche Welle", "CTV News"],
+].map(sources => {
+  const query = ["global_min_sources:2", ...sources.map(name => `source:"${name}"`)].join(" ");
+  return `https://api.fairgazette.com/v1/stories?q=${encodeURIComponent(query)}&limit=100`;
+});
+const timestamp = z.string().datetime({ offset: true });
+export const REPORT_WINDOW_MS = 24 * 60 * 60 * 1000;
+export function recentReport(value: unknown, now: number): value is string {
+  if (typeof value !== "string" || !timestamp.safeParse(value).success) return false;
+  const age = now - Date.parse(value);
+  return age >= 0 && age < REPORT_WINDOW_MS;
+}
+
+// A feed excerpt can be a caption or a background paragraph. Require a topical
+// match with a current English headline locally, without sending that title to AI.
+const commonWords = new Set(("about after against amid before could during first from have into just last more most over " +
+  "said says some than that their there they this time under week were what when which will with would year " +
+  "monday tuesday wednesday thursday friday saturday sunday today").split(" "));
+function keywords(text: string) {
+  return new Set((text.toLowerCase().match(/[\p{L}\p{N}]{4,}/gu) ?? []).filter(word => !commonWords.has(word)));
+}
+
 const MAX_BYTES = 4 * 1024 * 1024;
 const hash = (value: string) => createHash("sha256").update(value).digest("hex").slice(0, 32);
 const record = (value: unknown): Record<string, unknown> | null =>
@@ -31,34 +58,66 @@ function candidate(value: unknown, now: number): FairGazetteCandidate | null {
     || !story.articles.length || story.articles.length > 90) return null;
   const url = safeURL(story.fairgazette_url);
   if (!url || url.hostname !== "fairgazette.com" || !/^\/s\/[a-z0-9-]+$/.test(url.pathname) || url.search || url.hash) return null;
-  const updated = typeof story.last_updated_at === "string" ? Date.parse(story.last_updated_at) : NaN;
-  if (!Number.isFinite(updated) || updated > now + 300_000 || updated < now - 86_400_000) return null;
-  const reports: HeadlineItem[] = [];
+  if (!recentReport(story.last_updated_at, now)) return null;
+  const summary = story.summary.trim();
+  if (/\b(?:promo codes?|sportsbook bonus|lotto results|free to watch)\b/i.test(summary)) return null;
+  const terms = keywords(summary);
+  const reports: (HeadlineItem & { publishedAt: string; publisher: string })[] = [];
   const publisherTitles: string[] = [];
   const seen = new Set<string>();
-  let english = false;
+  let matchesHeadline = false;
   for (const item of story.articles) {
     const article = record(item);
     const link = safeURL(article?.canonical_url);
     const publisher = typeof article?.source_name === "string" ? article.source_name.trim() : "";
     if (!article || !link || !publisher || publisher.length > 100) return null;
-    if (article.language === "en") english = true;
-    if (typeof article.title === "string") publisherTitles.push(article.title);
+    // Keep each credited group intact. A cluster update cannot refresh an old article.
+    if (!recentReport(article.published_at, now)) return null;
+    if (typeof article.title === "string") {
+      publisherTitles.push(article.title);
+      if (article.language === "en" && [...keywords(article.title)].filter(word => terms.has(word)).length >= 2) {
+        matchesHeadline = true;
+      }
+    }
     if (seen.has(link.href)) continue;
     seen.add(link.href);
-    const date = typeof article.published_at === "string" ? Date.parse(article.published_at) : NaN;
     reports.push({ id: hash(link.href), title: `Reporting from ${publisher}`, publisher,
       publisherUrl: link.origin, googleNewsUrl: link.href,
-      publishedAt: Number.isFinite(date) ? new Date(date).toISOString() : null });
+      publishedAt: new Date(article.published_at).toISOString() });
   }
-  if (!english || !reports.length) return null;
-  const summary = story.summary.trim();
+  if (!matchesHeadline || new Set(reports.map(r => r.publisher.toLowerCase())).size < 2) return null;
+  reports.sort((a, b) => b.publishedAt.localeCompare(a.publishedAt));
   // Some fallback leads echo a publisher headline or a wire-service dateline.
   if (/<\/?[a-z][^>]*>/i.test(summary) || /^[A-Z][A-Z .,\-]{2,45}(?:\s*\([^)]+\))?\s*[—–]/.test(summary)
     || /^(?:.{0,45}\s)?\((?:AP|Reuters|AFP)\)\s*[-—–]/i.test(summary)
     || publisherTitles.some(title => title.trim().length >= 12 && summary.toLowerCase().includes(title.trim().toLowerCase()))) return null;
-  return { id: hash(story.id), summary, publishedAt: new Date(updated).toISOString(),
+  return { id: hash(story.id), summary, publishedAt: reports[0].publishedAt,
     url: url.href, reports, publisherTitles };
+}
+
+async function loadPage(endpoint: string, fetchImpl: typeof fetch, signal: AbortSignal): Promise<unknown[]> {
+  const response = await fetchImpl(endpoint, { cache: "no-store", redirect: "error", signal });
+  if (!response.ok || !response.body) throw new Error("FairGazette is unavailable.");
+  const declared = Number(response.headers.get("content-length"));
+  if (declared > MAX_BYTES) {
+    await response.body.cancel().catch(() => {});
+    throw new Error("FairGazette response is too large.");
+  }
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let length = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      length += value.byteLength;
+      if (length > MAX_BYTES) throw new Error("FairGazette response is too large.");
+      chunks.push(value);
+    }
+  } finally { await reader.cancel().catch(() => {}); reader.releaseLock(); }
+  const parsed = record(JSON.parse(Buffer.concat(chunks).toString("utf8")));
+  if (!parsed || !Array.isArray(parsed.stories)) throw new Error("Invalid FairGazette response.");
+  return parsed.stories.slice(0, 100);
 }
 
 export function createFairGazetteFeed(options: { now?: () => number; fetchImpl?: typeof fetch } = {}) {
@@ -66,35 +125,23 @@ export function createFairGazetteFeed(options: { now?: () => number; fetchImpl?:
   const fetchImpl = options.fetchImpl ?? fetch;
   return {
     async getHeadlines() {
-      const response = await fetchImpl(ENDPOINT, { cache: "no-store", redirect: "error", signal: AbortSignal.timeout(8_000) });
-      if (!response.ok || !response.body) throw new Error("FairGazette is unavailable.");
-      const declared = Number(response.headers.get("content-length"));
-      if (declared > MAX_BYTES) {
-        await response.body.cancel().catch(() => {});
-        throw new Error("FairGazette response is too large.");
-      }
-      const reader = response.body.getReader();
-      const chunks: Uint8Array[] = [];
-      let length = 0;
-      try {
-        for (;;) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          length += value.byteLength;
-          if (length > MAX_BYTES) throw new Error("FairGazette response is too large.");
-          chunks.push(value);
-        }
-      } finally { await reader.cancel().catch(() => {}); reader.releaseLock(); }
-      const parsed = record(JSON.parse(Buffer.concat(chunks).toString("utf8")));
-      if (!parsed || !Array.isArray(parsed.stories)) throw new Error("Invalid FairGazette response.");
+      const signal = AbortSignal.timeout(8_000);
+      const results = await Promise.allSettled(ENDPOINTS.map(endpoint => loadPage(endpoint, fetchImpl, signal)));
+      const pages = results.flatMap(result => result.status === "fulfilled" ? [result.value] : []);
+      if (!pages.length && results[0].status === "rejected") throw results[0].reason;
       const timestamp = now();
       const seen = new Set<string>();
-      const items = parsed.stories.flatMap(value => {
-        const item = candidate(value, timestamp);
-        if (!item || seen.has(item.id)) return [];
-        seen.add(item.id);
-        return [item];
-      }).slice(0, 90);
+      const items: FairGazetteCandidate[] = [];
+      // Interleave the three newest-first lists before applying the ranking budget.
+      for (let row = 0; row < 100 && items.length < 90; row++) {
+        for (const page of pages) {
+          const item = candidate(page[row], timestamp);
+          if (!item || seen.has(item.id)) continue;
+          seen.add(item.id);
+          items.push(item);
+          if (items.length === 90) break;
+        }
+      }
       if (!items.length) throw new Error("FairGazette returned no usable stories.");
       return { items, fetchedAt: new Date(timestamp).toISOString(), stale: false };
     },
