@@ -8,6 +8,19 @@ const request = (origin: string, cookie = '') => new Request(site + '/api/sessio
   method: 'POST', headers: { origin, cookie },
 });
 
+test('the iPhone and News web origins each prepare their own guest and reject cross-origin requests', () => {
+  const news = 'https://news.flowpathapp.com';
+  for (const [host, other] of [[site, news], [news, site]]) {
+    const guest = (origin: string) => prepareNewsGuest(new Request(host + '/api/session/guest', {
+      method: 'POST', headers: { origin },
+    }), env);
+    const response = guest(host);
+    assert.equal(response.status, 204);
+    assert.doesNotMatch(response.headers.get('set-cookie')!, /;\s*Domain=/i);
+    assert.equal(guest(other).status, 403);
+  }
+});
+
 test('guest preparation is same-origin and reuses a secure browser cookie', () => {
   assert.equal(prepareNewsGuest(request('https://foreign.example'), env).status, 403);
   assert.equal(prepareNewsGuest(request(site), { NODE_ENV: 'test' }).status, 403);

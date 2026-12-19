@@ -12,7 +12,7 @@ export function localRequest(request: Request, mutation = false, environment: No
   catch { return false; }
   if (publicUrl.host !== host) return false;
   if (environment.VERCEL === '1') {
-    const allowed = ['flowpathapp.com', 'www.flowpathapp.com', environment.VERCEL_URL, environment.VERCEL_BRANCH_URL].filter(Boolean);
+    const allowed = ['flowpathapp.com', 'www.flowpathapp.com', 'news.flowpathapp.com', environment.VERCEL_URL, environment.VERCEL_BRANCH_URL].filter(Boolean);
     if (url.protocol !== 'https:' || !allowed.includes(publicUrl.host)) return false;
   } else if (!loopback.includes(url.hostname) || !loopback.includes(publicUrl.hostname)) {
     // Opt-in HTTPS on one private Wi-Fi address for physical-device testing.

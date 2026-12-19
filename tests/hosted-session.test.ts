@@ -147,8 +147,9 @@ test('hosted iPhone mode and diagnostics are forwarded only when explicitly sele
 
 test('hosted origins stay HTTPS and reject foreign, absent mutation origins and spoofed hosts', () => {
   const env = { NODE_ENV: 'test' as const, VERCEL: '1', VERCEL_URL: 'preview.vercel.app' };
-  for (const host of ['flowpathapp.com', 'www.flowpathapp.com', 'preview.vercel.app']) {
+  for (const host of ['flowpathapp.com', 'www.flowpathapp.com', 'news.flowpathapp.com', 'preview.vercel.app']) {
     assert.equal(localRequest(new Request(`https://${host}/api/session`, { headers: { origin: `https://${host}` } }), true, env), true);
+    assert.equal(localRequest(new Request(`https://${host}/api/stories`), false, env), true);
   }
   assert.equal(localRequest(new Request('https://flowpathapp.com/api/session'), true, env), false);
   assert.equal(localRequest(new Request('https://flowpathapp.com/api/session', { headers: { origin: 'https://attacker.example' } }), true, env), false);
