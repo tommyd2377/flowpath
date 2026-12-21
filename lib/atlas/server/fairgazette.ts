@@ -28,11 +28,14 @@ const editionDate = new Intl.DateTimeFormat("en-US", {
   timeZone: "America/New_York", year: "numeric", month: "2-digit", day: "2-digit",
 });
 const REPORT_WINDOW_MS = 24 * 60 * 60 * 1000;
-export function recentReport(value: unknown, now: number): value is string {
+export function withinReportWindow(value: unknown, now: number): value is string {
   if (typeof value !== "string" || !timestamp.safeParse(value).success) return false;
-  const published = Date.parse(value);
-  const age = now - published;
-  return age >= 0 && age < REPORT_WINDOW_MS && editionDate.format(published) === editionDate.format(now);
+  const age = now - Date.parse(value);
+  return age >= 0 && age < REPORT_WINDOW_MS;
+}
+
+export function todayReport(value: unknown, now: number): value is string {
+  return withinReportWindow(value, now) && editionDate.format(Date.parse(value)) === editionDate.format(now);
 }
 
 // A feed excerpt can be a caption or a background paragraph. Require a topical
@@ -64,7 +67,7 @@ function candidate(value: unknown, now: number): FairGazetteCandidate | null {
     || !story.articles.length || story.articles.length > 90) return null;
   const url = safeURL(story.fairgazette_url);
   if (!url || url.hostname !== "fairgazette.com" || !/^\/s\/[a-z0-9-]+$/.test(url.pathname) || url.search || url.hash) return null;
-  if (!recentReport(story.last_updated_at, now)) return null;
+  if (!withinReportWindow(story.last_updated_at, now)) return null;
   const summary = story.summary.trim();
   if (/\b(?:promo codes?|sportsbook bonus|lotto results|free to watch)\b/i.test(summary)) return null;
   const terms = keywords(summary);
@@ -78,7 +81,7 @@ function candidate(value: unknown, now: number): FairGazetteCandidate | null {
     const publisher = typeof article?.source_name === "string" ? article.source_name.trim() : "";
     if (!article || !link || !publisher || publisher.length > 100) return null;
     // Keep each credited group intact. A cluster update cannot refresh an old article.
-    if (!recentReport(article.published_at, now)) return null;
+    if (!withinReportWindow(article.published_at, now)) return null;
     if (typeof article.title === "string") {
       publisherTitles.push(article.title);
       if (article.language === "en" && [...keywords(article.title)].filter(word => terms.has(word)).length >= 2) {
@@ -137,17 +140,21 @@ export function createFairGazetteFeed(options: { now?: () => number; fetchImpl?:
       if (!pages.length && results[0].status === "rejected") throw results[0].reason;
       const timestamp = now();
       const seen = new Set<string>();
-      const items: FairGazetteCandidate[] = [];
-      // Interleave the three newest-first lists before applying the ranking budget.
-      for (let row = 0; row < 100 && items.length < 90; row++) {
+      const today: FairGazetteCandidate[] = [];
+      const earlier: FairGazetteCandidate[] = [];
+      // Prioritize complete same-day groups before applying the ranking budget.
+      // Keep the interleaved search order within each set.
+      for (let row = 0; row < 100 && today.length < 90; row++) {
         for (const page of pages) {
           const item = candidate(page[row], timestamp);
           if (!item || seen.has(item.id)) continue;
           seen.add(item.id);
-          items.push(item);
-          if (items.length === 90) break;
+          if (item.reports.every(report => todayReport(report.publishedAt, timestamp))) today.push(item);
+          else earlier.push(item);
+          if (today.length === 90) break;
         }
       }
+      const items = today.concat(earlier).slice(0, 90);
       if (!items.length) throw new Error("FairGazette returned no usable stories.");
       return { items, fetchedAt: new Date(timestamp).toISOString(), stale: false };
     },

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createFairGazetteFeed, recentReport } from "../lib/atlas/server/fairgazette";
+import { createFairGazetteFeed, todayReport } from "../lib/atlas/server/fairgazette";
 
 const now = Date.parse("2026-12-18T19:15:00Z");
 const story = {
@@ -15,25 +15,38 @@ const mock = (stories: unknown[]) => (async () => new Response(JSON.stringify({ 
 
 test("the briefing starts at New York midnight regardless of server or publisher time zone", () => {
   const at = Date.parse("2026-12-21T19:00:00Z");
-  assert.equal(recentReport("2026-12-21T04:59:59.999Z", at), false);
-  assert.equal(recentReport("2026-12-21T00:00:00-05:00", at), true);
-  assert.equal(recentReport("2026-12-20T21:00:00-08:00", at), true);
-  assert.equal(recentReport("2026-12-21T19:00:00.001Z", at), false);
-  assert.equal(recentReport("2026-12-21T23:59:59-05:00", Date.parse("2026-12-22T05:00:00Z")), false);
+  assert.equal(todayReport("2026-12-21T04:59:59.999Z", at), false);
+  assert.equal(todayReport("2026-12-21T00:00:00-05:00", at), true);
+  assert.equal(todayReport("2026-12-20T21:00:00-08:00", at), true);
+  assert.equal(todayReport("2026-12-21T19:00:00.001Z", at), false);
+  assert.equal(todayReport("2026-12-21T23:59:59-05:00", Date.parse("2026-12-22T05:00:00Z")), false);
   const summer = Date.parse("2026-07-21T13:00:00Z");
-  assert.equal(recentReport("2026-07-21T03:59:59Z", summer), false);
-  assert.equal(recentReport("2026-07-21T04:00:00Z", summer), true);
-  assert.equal(recentReport("2026-03-08T04:59:59Z", Date.parse("2026-03-08T18:00:00Z")), false);
-  assert.equal(recentReport("2026-11-01T04:00:00Z", Date.parse("2026-11-02T04:00:00Z")), false);
+  assert.equal(todayReport("2026-07-21T03:59:59Z", summer), false);
+  assert.equal(todayReport("2026-07-21T04:00:00Z", summer), true);
+  assert.equal(todayReport("2026-03-08T04:59:59Z", Date.parse("2026-03-08T18:00:00Z")), false);
+  assert.equal(todayReport("2026-11-01T04:00:00Z", Date.parse("2026-11-02T04:00:00Z")), false);
 });
 
-test("one linked article from last night excludes the group, even if refreshed today", async () => {
+test("a group with a report from last night ranks behind entirely current groups", async () => {
   const mixed = { ...story, articles: [story.articles[0], { ...story.articles[1], published_at: "2026-12-18T04:59:59Z" }] };
   const valid = { ...story, id: "today", articles: [story.articles[0], { ...story.articles[1], published_at: "2026-12-18T05:00:00Z" }] };
   const feed = createFairGazetteFeed({ now: () => now, fetchImpl: mock([mixed, valid]) });
   const batch = await feed.getHeadlines();
-  assert.equal(batch.items.length, 1);
+  assert.equal(batch.items.length, 2);
   assert.equal(batch.items[0].reports[1].publishedAt, "2026-12-18T05:00:00.000Z");
+  assert.equal(batch.items[1].reports[1].publishedAt, "2026-12-18T04:59:59.000Z");
+});
+
+test("earlier reports cannot crowd current coverage out of the 90 candidates", async () => {
+  const older = Array.from({ length: 99 }, (_, i) => ({
+    ...story, id: "old-" + i, last_updated_at: "2026-12-18T04:59:00Z",
+    articles: story.articles.map(a => ({ ...a, published_at: "2026-12-18T04:30:00Z" })),
+  }));
+  const feed = createFairGazetteFeed({ now: () => now, fetchImpl: mock([...older, story]) });
+  const { items } = await feed.getHeadlines();
+  assert.equal(items.length, 90);
+  assert.equal(items[0].publishedAt, "2026-12-18T18:30:00.000Z");
+  assert.equal(items[1].publishedAt, "2026-12-18T04:30:00.000Z");
 });
 
 test("returns stable groups with all publisher links and no publisher headlines in reports", async () => {
