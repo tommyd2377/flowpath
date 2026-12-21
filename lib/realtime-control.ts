@@ -870,6 +870,13 @@ export function createRealtimeControl(options: Options): VoiceControl {
               ? String(response.data.reason) : name === 'show_stories' ? 'briefing unconfirmed' : 'request rejected by tool' } : {}),
             result: 'error' in response.data ? 'failed' : 'outcome' in response.data ? String(response.data.outcome) : 'ok' });
           if (series && name === 'search_web' && stagedCard?.research) return { ...response, data: stagedCard.research };
+          // Once the final card is validated, avoid a second model round just
+          // to restate its answer. Leave rejected or long cards to the agent.
+          if (deepAnalysis && name === 'show_analysis' && 'queued' in response.data && response.data.queued
+              && stagedRevision === revision && stagedCard?.insight) {
+            const summary = stagedCard.insight.summary.trim();
+            if (summary && summary.split(/\s+/).length <= 75) return { ...response, directText: summary };
+          }
           return options.singleCard ? { ...response, data: reportingOnly(response.data) } : response;
         } catch (error) {
           trace('action result', { turnId, tool: name, result: task.aborted ? 'cancelled' : 'failed',
@@ -937,6 +944,7 @@ export function createRealtimeControl(options: Options): VoiceControl {
         // the findings must not replace the underlying series on the phone.
         ...(series ? { requireTool: 'search_web', maxToolRounds: 1 } : {}),
         instructions: options.singleCard ? SINGLE_CARD_INSTRUCTIONS + (pacing ? " " + pacing : "")
+          + (deepAnalysis && !series ? ' Finish any needed research and actions before show_analysis. Its summary is the spoken reply. Answer the question directly in one or two sentences, at most 75 words, with attribution and any essential uncertainty. Put supporting detail in the other card fields.' : '')
           + (series ? ' Search for all the requested years in one query. The cited findings will be displayed directly. Briefly explain the trend and any gaps.' : '')
           + (readMoreHeadlines ? ' The listener asked to hear more headlines. After scrolling, describe a few newly visible headlines aloud without repeating the previous ones. If the end is reached, say so.' : '')
           + (engagement === 'deeper' ? ' The listener asked to explore the displayed story. The app opened it. Answer their actual question, and for follow-up research use search_web and show_analysis to present the result on screen.' : '')

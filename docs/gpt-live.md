@@ -14,6 +14,8 @@ Standalone numbered requests use the current displayed briefing order. The serve
 
 In iPhone single-card sessions the server selects a model for each new question about an open, focused, numbered or named story. Requests such as “go deeper”, analysis of consequences, comparisons and investigations use GPT-6.3 Astra with standard service. This choice applies to all tool rounds and any follow-up web research for that answer. Research cache keys include the model. A quick recap returns to Luna. Routing uses the current transcript and screen state, with no classifier request or change to the phone protocol. If the listener asks to stay on the list, the answer can still use Astra there.
 
+For deeper iPhone answers, the validated card summary doubles as the spoken reply when it fits the 75-word voice limit. This saves a model round. A rejected card or an overlong summary still gets the usual bounded continuation. Annual data requests retain the full cited series and a separate spoken explanation.
+
 ## Shared path
 
 Browser microphone and speaker → audio-only WebRTC → GPT-Live 1.2 (Marin by default). The application server creates the session with `POST /v1/live/sessions`, reads the JSON session ID and SDP answer, and attaches to `/v1/live/sessions/{id}/attach`. The browser has no provider command channel or provider credentials. Browser media readiness precedes the opening message. ICE gathering completes before the offer is submitted.

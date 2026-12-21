@@ -278,6 +278,9 @@ test('late story research retains newer conversational analysis', async t => {
   const preflight = h.events.findLast(event => event.type === 'screen_request');
   if (preflight?.type === 'screen_request') { confirm(h, preflight, 'exploration'); await turns(); }
   assert.equal(latestView(h).insight?.title, insight.title);
+  assert.equal(h.requests.length, 1, 'the approved summary needs no rewrite');
+  assert.equal(h.requests[0].model, 'gpt-6.3-astra');
+  assert.ok(h.socket.sent.some(e => e.type === 'session.commentary.append' && e.content === insight.summary));
   const graphId = randomUUID();
   const start = createFixtureStartResponse({ graphId, installationId: randomUUID(), headline: FIXTURE_HEADLINES[0] });
   assert.equal(start.kind, 'atlas');
@@ -286,6 +289,23 @@ test('late story research retains newer conversational analysis', async t => {
     snapshot: start.snapshot, currentNode: null, lineage: [], choices: start.nodes });
   await turns();
   assert.equal(latestView(h).insight?.title, insight.title);
+});
+
+test('rejected or overlong analysis still receives a bounded spoken answer', async t => {
+  for (const summary of ['', 'More detail. '.repeat(40)]) {
+    const h = await setup({ output: [liveTool('show_analysis', {
+      title: 'The impact', summary, points: [], assumptions: [], signals: [],
+    })], secondOutput: [liveAnswer('Concise answer.')] });
+    t.after(() => h.control.close());
+    h.control.selectStory(catalog.items[0].id); await turns();
+    h.socket.user('Go deeper'); await turns();
+    confirm(h, lastRequest(h), 'exploration'); await turns();
+    assert.equal(h.requests.length, 2);
+    assert.ok(h.requests.every(r => r.model === 'gpt-6.3-astra'));
+    assert.equal(h.requests[1].max_output_tokens, 500);
+    assert.ok(h.socket.sent.some(e => e.type === 'session.commentary.append' && e.content === 'Concise answer.'));
+    assert.equal(latestView(h).insight?.summary, summary || undefined);
+  }
 });
 
 test('the next command stands alone after small talk handled without delegation', async t => {
@@ -312,7 +332,8 @@ test('the single analysis card keeps sources from its own follow-up search', asy
   const beforeFollowUp = h.events.length;
   h.socket.user(question); await turns();
   confirm(h, lastRequest(h), 'exploration'); await turns();
-  assert.match(JSON.stringify(h.requests.at(-1)?.input), /The card will appear with the final answer/);
+  assert.equal(h.requests.length, 2, 'search and synthesis need no separate spoken rewrite');
+  assert.ok(h.socket.sent.some(e => e.type === 'session.commentary.append' && e.content === 'A conditional answer.'));
   assert.equal(latestView(h).insight?.title, 'Two outcomes');
   assert.deepEqual(latestView(h).research?.sources, [source]);
   const cards = h.events.slice(beforeFollowUp).filter(e => e.type === 'display' &&
