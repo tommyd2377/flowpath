@@ -175,7 +175,7 @@ export async function expandAtlasWithOpenAI(
   const modelSchema = createExpansionModelOutputSchema(maxBranches);
   const request: AtlasResponsesRequest = {
     model: options.model,
-    service_tier: "priority",
+    service_tier: "default",
     store: false,
     reasoning: { effort: "low" },
     max_output_tokens: EXPANSION_MAX_OUTPUT_TOKENS,

@@ -1,6 +1,7 @@
 import { mkdir, readdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import WebSocket from 'ws';
+import { LIVE_MODEL } from '../lib/gpt-live/protocol';
 import { NEWS_VOICES } from '../lib/gpt-live/voices';
 
 const welcome = 'Welcome to FlowPath News. What story would you like to explore today?';
@@ -47,7 +48,7 @@ async function render(voice: string, apiKey: string): Promise<Buffer> {
     const deadline = setTimeout(() => finish(new Error(`${voice}: session exceeded 12 seconds`)), 12_000);
     const send = (event: object) => socket.send(JSON.stringify(event));
     socket.on('open', () => send({ type: 'session.start', session: {
-      model: 'gpt-live-1.1', store: false,
+      model: LIVE_MODEL, store: false,
       instructions: 'You are a calm, conversational news analyst. Read the supplied greeting once in natural English, then listen quietly. Never delegate.',
       audio: { format: { type: 'audio/pcm', rate: sampleRate }, output: { voice } },
       delegation: { type: 'client' },

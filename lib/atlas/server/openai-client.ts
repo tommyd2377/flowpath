@@ -4,12 +4,13 @@ import type { ResponseCreateParamsNonStreaming } from "openai/resources/response
 import { AtlasApiError } from "./http";
 
 export const DEFAULT_ATLAS_MODEL = "gpt-6-luna";
+export const ATLAS_BRANCH_MODEL = "gpt-6.3-astra";
 
 export type AtlasServerMode = "live" | "fixture";
 
 export type AtlasResponsesRequest = {
   model: string;
-  service_tier: "priority";
+  service_tier: "priority" | "default";
   store: false;
   reasoning: { effort: "low" };
   max_output_tokens: number;

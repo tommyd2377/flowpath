@@ -14,7 +14,7 @@ import {
 } from "./generation-templates";
 import { commitRegisteredExpansion, getRegisteredExpansionResponse, getRegisteredStartResponse, registerStartedGraph, validateRegisteredExpansion } from "./graph-registry";
 import { AtlasApiError } from "./http";
-import { getAtlasModel, getAtlasResponsesAdapter, resolveAtlasServerMode, type AtlasResponsesAdapter, type AtlasServerMode } from "./openai-client";
+import { ATLAS_BRANCH_MODEL, getAtlasModel, getAtlasResponsesAdapter, resolveAtlasServerMode, type AtlasResponsesAdapter, type AtlasServerMode } from "./openai-client";
 import { atlasIdempotencyKey, atlasSafetyIdentifier, runWithAtlasRequestGuard } from "./request-guard";
 import { startAtlasWithOpenAI } from "./verify";
 
@@ -73,7 +73,7 @@ export function createGenerationService(options: {
     if (mode === "fixture" && process.env.NODE_ENV === "production") {
       throw unavailable("fixture_mode_forbidden", "Fixture mode is unavailable in production.", 503);
     }
-    const model = `${mode === "fixture" ? "fixture:" : ""}${options.model ?? getAtlasModel()}`;
+    const model = `${mode === "fixture" ? "fixture:" : ""}${options.model ?? (input.kind === "expand" ? ATLAS_BRANCH_MODEL : getAtlasModel())}`;
     const key = generationCacheKey({ kind: input.kind, model, promptVersion: input.promptVersion, source: input.source });
     const cached = await repository.get(key, input.schema);
     if (cached) return { ...cached, mode, callConsumed: false, cacheStatus: "hit" as const };
@@ -184,7 +184,7 @@ export function createGenerationService(options: {
         schema: ExpansionGenerationTemplateSchema, signal,
         async generate(mode) {
           const response = mode === "fixture" ? createFixtureExpansionResponse(input)
-            : await expandAtlasWithOpenAI(input, { adapter: options.adapter ?? getAtlasResponsesAdapter(), model: options.model ?? getAtlasModel(), signal });
+            : await expandAtlasWithOpenAI(input, { adapter: options.adapter ?? getAtlasResponsesAdapter(), model: options.model ?? ATLAS_BRANCH_MODEL, signal });
           return { payload: expansionResponseToTemplate(response), createdAt: new Date().toISOString() };
         },
       });

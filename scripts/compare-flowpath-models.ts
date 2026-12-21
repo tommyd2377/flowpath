@@ -1,7 +1,7 @@
 /**
  * Offline by default. Explicit --run makes exactly ONE paid Responses request.
  * Usage (root must authorize each current-session call):
- * node --import tsx scripts/compare-flowpath-models.ts --candidate sol --run
+ * node --import tsx scripts/compare-flowpath-models.ts --candidate astra --run
  * node --import tsx scripts/compare-flowpath-models.ts --candidate luna --run
  * Existing dev env may be supplied by the launcher; never print credentials.
  */
@@ -16,7 +16,7 @@ import { InitialModelOutputSchema } from "../lib/atlas/server/model-contracts";
 import { BENCHMARK_CANDIDATES, BENCHMARK_EXPECTATIONS, BENCHMARK_NAVIGATION, BENCHMARK_RESEARCH } from "../tests/fixtures/model-comparison";
 
 export const BENCHMARK_VARIANTS = {
-  sol: { model: "gpt-6.1-sol", service_tier: "default" },
+  astra: { model: "gpt-6.3-astra", service_tier: "default" },
   luna: { model: "gpt-6-luna", service_tier: "priority" },
 } as const;
 
@@ -64,7 +64,7 @@ export function buildBenchmarkRequest(candidate: keyof typeof BENCHMARK_VARIANTS
 }
 
 export function benchmarkInputHash() {
-  const common = { ...buildBenchmarkRequest("sol"), model: undefined, service_tier: undefined };
+  const common = { ...buildBenchmarkRequest("astra"), model: undefined, service_tier: undefined };
   return createHash("sha256").update(JSON.stringify(common)).digest("hex");
 }
 
@@ -153,7 +153,7 @@ export async function runBenchmark(candidate: keyof typeof BENCHMARK_VARIANTS, o
 async function main() {
   const args = process.argv.slice(2);
   const candidate = args[args.indexOf("--candidate") + 1];
-  if (candidate !== "sol" && candidate !== "luna") throw new Error("Select exactly one --candidate sol or --candidate luna.");
+  if (candidate !== "astra" && candidate !== "luna") throw new Error("Select exactly one --candidate astra or --candidate luna.");
   if (!args.includes("--run")) {
     console.log(JSON.stringify({ dryRun: true, request: buildBenchmarkRequest(candidate), inputHash: benchmarkInputHash(), rubric: BENCHMARK_EXPECTATIONS }, null, 2));
     return;

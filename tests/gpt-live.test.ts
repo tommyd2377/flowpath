@@ -28,7 +28,7 @@ function delegate(socket: Socket, id = 'item_task', offset = 200) { socket.frame
 
 test('Live configuration uses one voice model and client delegation without Realtime fields', () => {
   const config = liveSessionConfig([{ role: 'assistant', text: 'Earlier context' }]);
-  assert.equal(config.model, 'gpt-live-1.1'); assert.equal(config.store, false); assert.deepEqual(config.delegation, { type: 'client' });
+  assert.equal(config.model, 'gpt-live-1.2'); assert.equal(config.store, false); assert.deepEqual(config.delegation, { type: 'client' });
   assert.equal(config.input[0].content[0].type, 'output_text');
   assert.equal('turn_detection' in config, false); assert.equal('tools' in config, false);
   assert.throws(() => liveSessionUrl('../escape', 'hangup'));
