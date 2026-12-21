@@ -21,7 +21,7 @@ export function storyReference(text: string) {
   return numbers.length === 1 ? numbers[0] : undefined;
 }
 
-type Navigation = { name: 'show_stories' | 'return_to_story' | 'browse'; args: Record<string, never> } | { name: 'choose_story'; args: { number?: number } } | { name: 'scroll_page'; args: ScrollArgs };
+type Navigation = { name: 'show_stories' | 'return_to_story' | 'browse' | 'go_back'; args: Record<string, never> } | { name: 'choose_story'; args: { number?: number } } | { name: 'scroll_page'; args: ScrollArgs };
 
 // Match the whole utterance. A greeting followed by a new task must still
 // interrupt the previous answer. Ignore punctuation split across turns.
@@ -51,7 +51,8 @@ export function iphoneNavigation(transcript: string): Navigation | undefined {
   if (transcript.length > 240) return;
   // An acknowledgment question can precede an explicit correction. Other
   // questions and earlier actions remain subject to the compound guard.
-  transcript = transcript.replace(/^[\s.?!…]+/, '').replace(/^did you hear me\?\s*(?=(?:i said|i meant)\b)/i, '');
+  transcript = transcript.replace(/^[\s.?!…]+/, '').replace(/^did you hear me\?\s*(?=(?:i said|i meant)\b)/i, '')
+    .replace(/^(?:oh[, ]+)?what happened\?\s*(?=(?:can|could|would) you go back\??\s*$)/i, '');
   // Transcription can retain an earlier sentence, breath markers and fillers.
   // Only consider a final standalone imperative and reject quoted speech.
   if (/["“”‘]/.test(transcript) || /\?.+\S/.test(transcript)) return;
@@ -81,8 +82,9 @@ export function iphoneNavigation(transcript: string): Navigation | undefined {
     || /^(?:(?:bring|pull) (?:it|that|this) up|show me (?:the |that )(?:story|article))$/.test(words)) {
     return { name: 'choose_story', args: {} };
   }
+  if (/^(?:go back|take me back|back)$/.test(words)) return { name: 'go_back', args: {} };
   if (/^(?:go back |back )?(?:(?:go |take me |bring me |get me )?back to |(?:return|go|take me) to |show (?:me )?)(?:all )?(?:the )?(?:main |news )?(?:articles|stories|headlines|briefing|story list|article list|list of (?:articles|stories))$/.test(words)
-    || /^(?:go back|take me back|back|all stories|all articles|back to the list)$/.test(words)) {
+    || /^(?:all stories|all articles|back to the list)$/.test(words)) {
     return { name: 'show_stories', args: {} };
   }
   const page = /^(?:scroll|page|move|go) (?:back )?(down|up)(?: (?:a bit|a little|some more|further|farther|more|again|another page|one page))?$/.exec(words);

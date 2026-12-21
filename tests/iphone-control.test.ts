@@ -369,6 +369,24 @@ test('main story returns from the Answer tab or the list without discarding the 
   assert.equal(h.events.filter(e => e.type === 'story').length, 1);
 });
 
+test('ambiguous go back returns to the previous story from headlines and to headlines from a story', async t => {
+  const h = await setup(); t.after(() => h.control.close());
+  h.control.selectStory(catalog.items[1].id); await turns();
+  h.socket.user('Go back', 'go-list'); await turns();
+  assert.equal(latestView(h).view, 'stories');
+  assert.equal(confirm(h, lastRequest(h), 'stories'), true); await turns();
+  h.socket.user('Oh, what happened? Can you go back?', 'go-story'); await turns();
+  assert.equal(latestView(h).view, 'exploration');
+  assert.equal(latestView(h).headline?.id, catalog.items[1].id);
+  assert.equal(confirm(h, lastRequest(h), 'exploration'), true); await turns();
+});
+
+test('ambiguous go back with no previous story does not open an arbitrary headline', async t => {
+  const h = await setup(); t.after(() => h.control.close());
+  h.socket.user('Can you go back?', 'empty-back'); await turns();
+  assert.equal(h.events.some(e => e.type === 'story' || e.type === 'screen_request'), false);
+});
+
 test('an Answer receipt cannot confirm a return to Story, and a missing story never selects an arbitrary article', async t => {
   const h = await setup();
   t.after(() => h.control.close());

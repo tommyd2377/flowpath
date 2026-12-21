@@ -798,6 +798,9 @@ export function createRealtimeControl(options: Options): VoiceControl {
       const turnId = String(++turn);
       const greetingOnly = options.singleCard && /^\s*(hey|hi|hello)[.!?,…\s]*$/i.test(freshSpeech);
       let command = options.singleCard ? iphoneNavigation(freshSpeech) : undefined;
+      if (command?.name === 'go_back') {
+        command = { name: display.view === 'stories' ? 'return_to_story' : 'show_stories', args: {} };
+      }
       if (command?.name === 'browse' && display.view === 'exploration' && /\b(?:stories|articles|headlines|briefing|list)\b/i.test(freshSpeech)) {
         command = { name: 'show_stories', args: {} };
       }

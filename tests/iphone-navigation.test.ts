@@ -2,6 +2,16 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { iphoneNavigation, storyReference, unansweredRequest, voiceCheckIn, wantsMoreHeadlines } from '../lib/iphone-navigation';
 
+test('bare back keeps its destination contextual and respects negations', () => {
+  for (const phrase of ['go back', 'Can you go back?', 'Oh, what happened? Can you go back?']) {
+    assert.deepEqual(iphoneNavigation(phrase), { name: 'go_back', args: {} });
+  }
+  for (const phrase of ['Do not go back', 'Do not go back. Can you go back?', 'Did you go back?', 'go back and explain it']) {
+    assert.equal(iphoneNavigation(phrase), undefined);
+  }
+  assert.deepEqual(iphoneNavigation('Go back to all the headlines'), { name: 'show_stories', args: {} });
+});
+
 test('engagement recognizes a single numbered reference and avoids guessing between stories', () => {
   assert.equal(storyReference('Go deeper on story two'), 2);
   assert.equal(storyReference('Research the third story'), 3);
