@@ -7,7 +7,7 @@ import { zodTextFormat } from "openai/helpers/zod";
 import { z } from "zod";
 
 import { HeadlineItemSchema } from "./atlas/contracts";
-import { createFairGazetteFeed, recentReport, REPORT_WINDOW_MS, type FairGazetteCandidate } from "./atlas/server/fairgazette";
+import { createFairGazetteFeed, recentReport, type FairGazetteCandidate } from "./atlas/server/fairgazette";
 import { resolveGenerationDatabaseConfig } from "./atlas/server/generation-cache";
 import { getAtlasModel, getAtlasResponsesAdapter, resolveAtlasServerMode, type AtlasParsedResponse, type AtlasResponsesAdapter, type AtlasServerMode } from "./atlas/server/openai-client";
 import { extractResponseEvidence } from "./atlas/server/provenance";
@@ -20,7 +20,6 @@ export const STORY_CACHE_TTL_MS = 5 * 60 * 1000;
 export const STORY_REFRESH_COOLDOWN_MS = STORY_CACHE_TTL_MS;
 export const STORY_RESEARCH_TIMEOUT_MS = 75_000;
 export const STORY_HISTORY_LIMIT = 96;
-const MAX_STALE_MS = REPORT_WINDOW_MS;
 const CATALOG_VERSION = "voice-stories-v5-report-dates";
 type RankingIssue = "provider_error" | "refusal" | "incomplete" | "unexpected_search" | "invalid_catalog" | "no_valid_groups";
 class RankingFailure extends Error {
@@ -70,10 +69,14 @@ function normalizeSavedCatalog(catalog: StoryCatalogResponse, savedAt: number): 
 function freshCatalog(saved: SavedCatalog | null, now: number) {
   // Match the cooldown set by finish(). fetchedAt measures the age of the feed
   // reporting and can precede a successful ranking by minutes or hours.
-  if (!saved || now - Date.parse(saved.catalog.fetchedAt) >= MAX_STALE_MS) return null;
+  if (!saved || !recentReport(saved.catalog.fetchedAt, now)) return null;
   return now - saved.savedAt < STORY_CACHE_TTL_MS
     ? { ...saved.catalog, nextRefreshAt: new Date(saved.savedAt + STORY_CACHE_TTL_MS).toISOString() }
     : null;
+}
+
+function currentStory(item: CuratedStory, at: number) {
+  return recentReport(item.publishedAt, at) && item.headlines.every(report => recentReport(report.publishedAt, at));
 }
 
 const ModelStorySchema = z.object({
@@ -372,16 +375,19 @@ export function createStoryCatalogService(options: {
         const joined = await joinRefresh(store, version);
         if (joined) return joined;
         const state = await store.refreshState(version);
-        if (cached && !state?.owner && state && state.nextAllowedAt > now()
-          && now() - Date.parse(cached.fetchedAt) < MAX_STALE_MS) {
-          return { ...cached, reusedBriefing: true, nextRefreshAt: new Date(state.nextAllowedAt).toISOString() };
+        if (cached && state && !state.owner && state.nextAllowedAt > now()) {
+          // A refresh just before midnight still owns the cooldown. Never
+          // refill a new day's empty briefing with the previous day's stories.
+          const nextRefreshAt = new Date(state.nextAllowedAt).toISOString();
+          if (!recentReport(cached.fetchedAt, now())) return { ...unavailable(now()), nextRefreshAt };
+          return { ...cached, reusedBriefing: true, nextRefreshAt };
         }
       }
       if (!claimed || !store || !mode) throw new Error("The briefing is unavailable.");
       stage = "feed";
       const batch = await feed.getHeadlines();
       const items = [...new Map(batch.items.map(item => [item.id, item])).values()].slice(0, 90);
-      if (!items.length || !Number.isFinite(Date.parse(batch.fetchedAt)) || now() - Date.parse(batch.fetchedAt) >= MAX_STALE_MS) {
+      if (!items.length || !recentReport(batch.fetchedAt, now())) {
         throw new Error("No recent reporting is available.");
       }
       const deadline = Date.now() + STORY_RESEARCH_TIMEOUT_MS;
@@ -400,7 +406,7 @@ export function createStoryCatalogService(options: {
       // Only a complete, previously approved edition can survive an outage.
       // Never convert raw third-party text into a fallback catalog.
       let fallback: StoryCatalogResponse = cached?.curated && cached.items.length && cached.complete !== false
-        && completedAt - Date.parse(cached.fetchedAt) < MAX_STALE_MS
+        && recentReport(cached.fetchedAt, completedAt)
         ? { ...cached, reusedBriefing: true, stale: true, warning: STALE_WARNING }
         : unavailable(completedAt);
       if (claimed && store) {
@@ -418,8 +424,7 @@ export function createStoryCatalogService(options: {
   function currentEdition(catalog: StoryCatalogResponse) {
     if (!catalog.curated) return catalog;
     const at = now();
-    const items = catalog.items.filter(item => recentReport(item.publishedAt, at)
-      && item.headlines.every(report => recentReport(report.publishedAt, at)));
+    const items = recentReport(catalog.fetchedAt, at) ? catalog.items.filter(item => currentStory(item, at)) : [];
     if (items.length === catalog.items.length) return catalog;
     if (items.length) return { ...catalog, items };
     return { ...unavailable(at), nextRefreshAt: catalog.nextRefreshAt };
@@ -469,7 +474,7 @@ export function createStoryCatalogService(options: {
     try {
       const saved = await repository().findStory(id);
       signal?.throwIfAborted();
-      if (saved) return saved;
+      if (saved && currentStory(saved, now())) return saved;
     } catch { signal?.throwIfAborted(); }
     return null;
   }

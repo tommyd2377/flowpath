@@ -22,11 +22,17 @@ const ENDPOINTS = [
   return `https://api.fairgazette.com/v1/stories?q=${encodeURIComponent(query)}&limit=100`;
 });
 const timestamp = z.string().datetime({ offset: true });
-export const REPORT_WINDOW_MS = 24 * 60 * 60 * 1000;
+// The app and voice service share one edition. Use New York's calendar even
+// when the worker runs in UTC, and retain the 24-hour ceiling on fall-back day.
+const editionDate = new Intl.DateTimeFormat("en-US", {
+  timeZone: "America/New_York", year: "numeric", month: "2-digit", day: "2-digit",
+});
+const REPORT_WINDOW_MS = 24 * 60 * 60 * 1000;
 export function recentReport(value: unknown, now: number): value is string {
   if (typeof value !== "string" || !timestamp.safeParse(value).success) return false;
-  const age = now - Date.parse(value);
-  return age >= 0 && age < REPORT_WINDOW_MS;
+  const published = Date.parse(value);
+  const age = now - published;
+  return age >= 0 && age < REPORT_WINDOW_MS && editionDate.format(published) === editionDate.format(now);
 }
 
 // A feed excerpt can be a caption or a background paragraph. Require a topical

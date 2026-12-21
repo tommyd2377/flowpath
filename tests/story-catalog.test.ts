@@ -387,13 +387,13 @@ test("refresh failure serves an explicitly stale curated catalog without losing 
 });
 
 
-test("repeated curation failures preserve the last curated briefing and its age", async t => {
+test("repeated same-day curation failures preserve the last curated briefing and its age", async t => {
   const h = harness(t);
   const previous = await h.service.getStories();
-  const nextDay = NOW + 20 * 60 * 60 * 1000;
-  const headline = { ...candidates[0], id: 'today-headline-new', summary: 'A new development today', publishedAt: new Date(nextDay).toISOString() };
-  h.setNow(nextDay);
-  h.feed.getHeadlines = async () => ({ ...feedData([headline]), fetchedAt: new Date(nextDay).toISOString() });
+  const later = NOW + 12 * 60 * 60 * 1000;
+  const headline = { ...candidates[0], id: 'today-headline-new', summary: 'A new development today', publishedAt: new Date(later).toISOString() };
+  h.setNow(later);
+  h.feed.getHeadlines = async () => ({ ...feedData([headline]), fetchedAt: new Date(later).toISOString() });
   h.adapter.operation = async () => { throw new Error('Curation unavailable'); };
   const current = await h.service.getStories();
   assert.equal(current.curated, true);
@@ -401,21 +401,21 @@ test("repeated curation failures preserve the last curated briefing and its age"
   assert.equal(current.reusedBriefing, true);
   assert.equal(current.fetchedAt, previous.fetchedAt);
   assert.equal(current.briefingUpdatedAt, previous.briefingUpdatedAt);
-  assert.equal(current.nextRefreshAt, new Date(nextDay + STORY_REFRESH_COOLDOWN_MS).toISOString());
+  assert.equal(current.nextRefreshAt, new Date(later + STORY_REFRESH_COOLDOWN_MS).toISOString());
   assert.deepEqual(current.items, previous.items);
   assert.equal(h.adapter.calls.length, 2);
   assert.deepEqual(await h.create().getStories(), current);
   assert.equal(h.adapter.calls.length, 2);
-  h.setNow(nextDay + STORY_REFRESH_COOLDOWN_MS - 1);
+  h.setNow(later + STORY_REFRESH_COOLDOWN_MS - 1);
   assert.deepEqual(await h.create().getStories(), current);
   assert.equal(h.adapter.calls.length, 2);
-  h.setNow(nextDay + STORY_REFRESH_COOLDOWN_MS);
+  h.setNow(later + STORY_REFRESH_COOLDOWN_MS);
   const retry = await h.create().getStories();
   assert.equal(retry.curated, true);
   assert.equal(retry.reusedBriefing, true);
   assert.equal(retry.fetchedAt, previous.fetchedAt);
   assert.equal(retry.briefingUpdatedAt, previous.briefingUpdatedAt);
-  assert.equal(retry.nextRefreshAt, new Date(nextDay + 2 * STORY_REFRESH_COOLDOWN_MS).toISOString());
+  assert.equal(retry.nextRefreshAt, new Date(later + 2 * STORY_REFRESH_COOLDOWN_MS).toISOString());
   assert.deepEqual(retry.items, previous.items);
   assert.equal(h.adapter.calls.length, 3);
   assert.deepEqual(await h.create().getStoryById(previous.items[0].id), previous.items[0]);
@@ -607,19 +607,30 @@ test("merged coverage uses the latest report even when the model lists the older
   assert.equal(catalog.items[0].publishedAt, candidates[1].publishedAt);
 });
 
-test("a group with an expiring report drops out of cache, streamed editions and outage fallback without a new paid call", async t => {
+function feedAt(at: number) {
+  const publishedAt = new Date(at).toISOString();
+  const items = candidates.map(item => ({
+    ...item, publishedAt, reports: item.reports.map(report => ({ ...report, publishedAt })),
+  }));
+  return { ...feedData(items), fetchedAt: publishedAt };
+}
+
+test("on a 25-hour day a 24-hour-old report drops out of cache, stream and outage fallback", async t => {
   const h = harness(t);
-  const almostOld = new Date(NOW - 24 * 60 * 60_000 + 60_000).toISOString();
-  const older = { ...candidates[0].reports[0], publishedAt: almostOld, googleNewsUrl: "https://example.org/older" };
-  h.feed.getHeadlines = async () => feedData([{ ...candidates[0], reports: [...candidates[0].reports, older] }, candidates[1]]);
+  const at = Date.parse("2026-11-02T03:59:00Z"); // 10:59 pm on Nov 1 in New York
+  h.setNow(at);
+  const batch = feedAt(at);
+  const reports = batch.items[0].reports;
+  reports.push({ ...reports[0], publishedAt: "2026-11-01T04:00:00.000Z", googleNewsUrl: "https://example.org/older" });
+  h.feed.getHeadlines = async () => batch;
   const first = await h.service.getStories();
   assert.equal(first.items.length, 2);
-  h.setNow(NOW + 60_000);
+  h.setNow(at + 60_000);
   const streamed: StoryCatalogResponse[] = [];
   const cached = await h.service.getStories(undefined, c => streamed.push(c));
   assert.deepEqual(cached.items, [first.items[1]]);
   assert.deepEqual(streamed, [cached]);
-  h.setNow(NOW + STORY_CACHE_TTL_MS + 1);
+  h.setNow(at + STORY_CACHE_TTL_MS + 1);
   h.feed.getHeadlines = async () => { throw new Error("feed outage"); };
   const fallback = await h.create().getStories();
   assert.deepEqual(fallback.items, cached.items);
@@ -627,18 +638,42 @@ test("a group with an expiring report drops out of cache, streamed editions and 
   assert.equal(h.adapter.calls.length, 1);
 });
 
-test("a recent cache timestamp cannot keep an entirely expired briefing available", async t => {
+test("New York midnight clears the previous edition from the cache, stream, detail and outage fallback", async t => {
   const h = harness(t);
-  const publishedAt = new Date(NOW - 24 * 60 * 60_000 + 1).toISOString();
-  h.feed.getHeadlines = async () => feedData(candidates.map(item => ({
-    ...item, publishedAt, reports: item.reports.map(report => ({ ...report, publishedAt })),
-  })));
+  const midnight = Date.parse("2026-12-21T05:00:00Z");
+  h.setNow(midnight - 1);
+  h.feed.getHeadlines = async () => feedAt(midnight - 1);
   const first = await h.service.getStories();
   assert.equal(first.items.length, 2);
-  h.setNow(NOW + 1);
-  const expired = await h.create().getStories();
+  h.setNow(midnight);
+  const streamed: StoryCatalogResponse[] = [];
+  const expired = await h.create().getStories(undefined, c => streamed.push(c));
   assert.equal(expired.curated, false);
   assert.deepEqual(expired.items, []);
+  assert.deepEqual(streamed, [expired]);
   assert.equal(expired.nextRefreshAt, first.nextRefreshAt);
+  assert.equal(await h.create().getStoryById(first.items[0].id), null);
+  h.setNow(midnight + STORY_CACHE_TTL_MS);
+  h.feed.getHeadlines = async () => { throw new Error("feed outage"); };
+  assert.deepEqual((await h.create().getStories()).items, []);
+  assert.equal(h.adapter.calls.length, 1);
+  h.setNow(midnight + STORY_CACHE_TTL_MS + STORY_REFRESH_COOLDOWN_MS);
+  h.feed.getHeadlines = async () => feedAt(midnight);
+  const recovered = await h.create().getStories();
+  assert.equal(recovered.items.length, 2);
+  assert.equal(recovered.items[0].publishedAt, new Date(midnight).toISOString());
+});
+
+test("a ranking that completes after midnight never streams yesterday's stories", async t => {
+  const h = harness(t);
+  const midnight = Date.parse("2026-07-21T04:00:00Z");
+  h.setNow(midnight - 1);
+  h.feed.getHeadlines = async () => feedAt(midnight - 1);
+  h.adapter.operation = async () => { h.setNow(midnight); return response(); };
+  const streamed: StoryCatalogResponse[] = [];
+  const result = await h.service.getStories(undefined, c => streamed.push(c));
+  assert.deepEqual(result.items, []);
+  assert.deepEqual(streamed, [result]);
+  assert.deepEqual((await h.create().getStories()).items, []);
   assert.equal(h.adapter.calls.length, 1);
 });
