@@ -12,7 +12,7 @@ export function readNewsGuest(request: Request): string | undefined {
 }
 
 export function prepareNewsGuest(request: Request, environment: NodeJS.ProcessEnv = process.env) {
-  if (environment.VERCEL !== '1' || !localRequest(request, true, environment)) {
+  if ((environment.VERCEL !== '1' && environment.K_SERVICE !== 'flowpath-news-voice') || !localRequest(request, true, environment)) {
     return Response.json({ error: 'Only same-origin hosted requests are allowed.' }, { status: 403, headers });
   }
   const existing = readNewsGuest(request);

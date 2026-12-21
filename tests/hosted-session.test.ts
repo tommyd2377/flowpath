@@ -45,8 +45,104 @@ test('hosted readiness reports time remaining until socket deadline', async () =
   await new Promise<void>(resolve => setImmediate(resolve));
   const response = JSON.parse(String(socket.sent[0].body));
   assert.equal(response.ready, true);
+  assert.equal(response.canExtend, undefined);
   assert.ok(response.remainingMs <= 60_000 && response.remainingMs > 59_000);
   socket.emit('close'); await done;
+});
+
+function extensionHarness(t: TestContext, lifetimeMs = 620_000) {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1_000_000 });
+  class FakeSocket extends EventEmitter {
+    readyState = 1; bufferedAmount = 0; sent: Record<string, unknown>[] = []; closeCode?: number;
+    send(raw: string) { this.sent.push(JSON.parse(raw)); }
+    close(code?: number) { this.closeCode = code; this.emit('close'); } terminate() { this.emit('close'); } ping() {}
+  }
+  const socket = new FakeSocket();
+  let starts = 0, hangups = 0, releases = 0;
+  const service = createSessionService({
+    hostedConnection: true, apiKey: () => 'fake-test-only',
+    fetch: async input => {
+      if (String(input).endsWith('/hangup')) { hangups++; return new Response(null, { status: 200 }); }
+      starts++; return answer();
+    },
+    controlFactory: () => ({ ready: Promise.resolve(), close: () => {}, selectStory: () => 1, subscribe: () => () => {} }),
+  });
+  const done = serveHostedSession(socket as unknown as WebSocket, {
+    origin: 'http://127.0.0.1:3210', service, lifetimeMs,
+    claim: async () => async () => { releases++; },
+  });
+  t.after(async () => { socket.emit('close'); await done; });
+  const sessionId = randomUUID(), installationId = randomUUID();
+  const send = async (operation: string, extra: object = {}, id = randomUUID()) => {
+    socket.emit('message', Buffer.from(JSON.stringify({ id, operation, sessionId, installationId, ...extra })), false);
+    for (let i = 0; i < 8 && !socket.sent.some(frame => frame.id === id); i++) await new Promise<void>(resolve => setImmediate(resolve));
+    const response = socket.sent.find(frame => frame.id === id);
+    return response;
+  };
+  return { socket, done, send, counts: () => ({ starts, hangups, releases }) };
+}
+
+test('hosted iPhone extension is explicit, single-use and preserves the existing session', async t => {
+  const { send, counts } = extensionHarness(t);
+  const ready = JSON.parse(String((await send('GET'))?.body));
+  assert.equal(ready.canExtend, true);
+  assert.ok(ready.remainingMs <= 300_000);
+  const startId = randomUUID();
+  assert.equal((await send('POST', { body: offer, newsMode: 'single_card' }, startId))?.status, 200);
+  await send('POST', { body: offer, newsMode: 'single_card' }, startId);
+  assert.equal(counts().starts, 1, 'replayed RPC cannot start another provider session');
+  assert.equal((await send('EXTEND'))?.status, 409, 'early extension is denied');
+  t.mock.timers.tick(270_000);
+  const extended = await send('EXTEND');
+  assert.equal(extended?.status, 200);
+  const body = JSON.parse(String(extended?.body));
+  assert.equal(body.ok, true);
+  assert.equal(body.extended, true);
+  assert.equal(body.remainingMs, 330_000);
+  assert.equal((await send('EXTEND'))?.status, 409, 'a second extension is denied');
+  assert.equal(counts().starts, 1, 'extension does not start a new provider session');
+  assert.equal((await send('DELETE'))?.status, 204);
+  assert.equal((await send('EXTEND'))?.status, 409, 'a closed session cannot be extended');
+  assert.equal(counts().hangups, 1);
+  assert.equal(counts().releases, 1);
+});
+
+for (const scenario of ['no extension', 'extended expiry', 'short host', 'web', 'interview', 'disconnect', 'wrong owner'] as const) {
+  test('hosted extension protects the session boundary: ' + scenario, async t => {
+    const { socket, done, send, counts } = extensionHarness(t, scenario === 'short host' ? 300_000 : 620_000);
+    const start = { body: offer, ...(scenario === 'web' ? {} : { newsMode: 'single_card' }),
+      ...(scenario === 'interview' ? { briefing: { mode: 'interview' } } : {}) };
+    assert.equal((await send('POST', start))?.status, 200);
+    t.mock.timers.tick(270_000);
+    if (scenario === 'wrong owner') {
+      await send('EXTEND', { installationId: randomUUID() });
+      assert.equal(socket.closeCode, 1008);
+    } else if (scenario === 'disconnect') {
+      socket.emit('close');
+    } else if (scenario === 'extended expiry') {
+      assert.equal((await send('EXTEND'))?.status, 200);
+      t.mock.timers.tick(329_999);
+      assert.equal(counts().hangups, 0);
+      t.mock.timers.tick(1);
+    } else {
+      if (scenario !== 'no extension') assert.equal((await send('EXTEND'))?.status, 409);
+      t.mock.timers.tick(29_999);
+      assert.equal(counts().hangups, 0);
+      t.mock.timers.tick(1);
+    }
+    await done;
+    assert.deepEqual(counts(), { starts: 1, hangups: 1, releases: 1 });
+  });
+}
+
+test('malformed extension is denied without changing its deadline', async t => {
+  const { socket, done, send } = extensionHarness(t);
+  assert.equal((await send('POST', { body: offer, newsMode: 'single_card' }))?.status, 200);
+  t.mock.timers.tick(270_000);
+  assert.equal((await send('EXTEND', { body: '{}' }))?.status, 409);
+  assert.equal((await send('EXTEND'))?.status, 200, 'a rejected malformed request does not consume the extension');
+  socket.emit('close');
+  await done;
 });
 
 test('hosted continuation reaches provider and control and streams captions without diagnostics', async t => {
@@ -176,6 +272,20 @@ function database(t: TestContext) {
   return client;
 }
 
+test('different Vercel workers verify the same Cloud Run owner through shared storage', async t => {
+  const db = database(t);
+  const writer = new GenerationCacheRepository(voiceDatabaseClient(db, true));
+  const reader = new GenerationCacheRepository(voiceDatabaseClient(db, true));
+  const key = 'hosted-installation:' + randomUUID() + ':' + randomUUID();
+  const ownerToken = randomUUID();
+  assert.equal(await writer.acquireLease({ key, ownerToken, now: 1000, ttlMs: 630_000 }), true);
+  assert.equal(await reader.hasOwnedLease(key, ownerToken, 601_000), true);
+  assert.equal(await reader.hasOwnedLease(key, randomUUID(), 601_000), false);
+  assert.equal(await reader.hasOwnedLease(key, ownerToken, 631_000), false);
+  await reader.releaseLease(key, ownerToken);
+  assert.equal(await writer.hasOwnedLease(key, ownerToken, 601_000), false);
+});
+
 test('remote tables, indexes and maintenance are isolated from legacy FlowPath records', async t => {
   const client = database(t);
   await client.executeMultiple("CREATE TABLE generation_templates(marker TEXT); INSERT INTO generation_templates VALUES('keep'); CREATE TABLE voice_story_catalogs(marker TEXT); INSERT INTO voice_story_catalogs VALUES('keep');");
@@ -200,6 +310,13 @@ test('voice leases isolate visitors and fresh sessions without shared admission 
   // Old deployments' still-live global locks must not affect this release.
   await repo.acquireLease({ key: 'hosted-voice:active:v1', ownerToken: 'old-release', now: 1000, ttlMs: 500_000 });
   await repo.acquireLease({ key: 'hosted-voice:start:v1', ownerToken: 'old-release', now: 1000, ttlMs: 500_000 });
+  const normalID = randomUUID(), longID = randomUUID();
+  const normal = await claimHostedSession(repo, normalID, randomUUID(), 1000);
+  const extended = await claimHostedSession(repo, longID, randomUUID(), 1000, true);
+  assert.equal(await repo.hasHostedSession(normalID, 331_000), false);
+  assert.equal(await repo.hasHostedSession(longID, 601_000), true);
+  assert.equal(await repo.hasHostedSession(longID, 631_000), false);
+  await normal?.(); await extended?.();
   const first = await claimHostedSession(repo, installationId, sessionId, 1000);
   assert.ok(first);
   assert.equal(await repo.hasHostedSession(installationId, 1001), true);

@@ -15,6 +15,7 @@ type Session = {
   id: string;
   callId?: string;
   ended: boolean;
+  extendable?: boolean;
   captions?: boolean;
   diagnostics?: boolean;
   continuity?: boolean;
@@ -101,6 +102,16 @@ export function createSessionService(options: Options) {
     return session.ending;
   }
 
+  function armLimit(session: Session, remainingMs: number) {
+    if (session.timer) clearTimeout(session.timer);
+    session.timer = setTimeout(() => {
+      session.ended = true;
+      session.control?.close('This voice session reached its time limit.', 'session_limit');
+      void hangup(session);
+    }, remainingMs);
+    session.timer.unref?.();
+  }
+
   return {
     // Called by the owning WebSocket after pending request bodies have settled.
     async shutdown() {
@@ -111,6 +122,16 @@ export function createSessionService(options: Options) {
       return !blocked;
     },
     hasActiveSession(installationId: string) { return Boolean(active && active.installationId === installationId); },
+    // Only the owning socket supplies the remaining time, never an RPC body.
+    extendHostedSession(id: string, installationId: string, remainingMs: number) {
+      const session = active;
+      if (!session?.extendable || session.ended || session.ending || blocked || !session.control || !session.timer
+          || session.id !== id || session.installationId !== installationId
+          || !Number.isSafeInteger(remainingMs) || remainingMs <= durationMs || remainingMs > durationMs + 30_000) return false;
+      session.extendable = false;
+      armLimit(session, remainingMs);
+      return true;
+    },
     // Dev reloads refresh future conversations while this call and its cleanup
     // state keep their original lifetime.
     updateConversation(next: { instructions: string; controlFactory: Options['controlFactory'] }) {
@@ -236,13 +257,9 @@ export function createSessionService(options: Options) {
             return json({ error: 'The conversation was canceled.' }, 409);
           }
         }
-        // Node stays alive for this local prototype; this timer also bounds a lost browser.
-        session.timer = setTimeout(() => {
-          session.ended = true;
-          session.control?.close('This voice session reached its time limit.', 'session_limit');
-          void hangup(session);
-        }, durationMs);
-        session.timer.unref?.();
+        session.extendable = options.hostedConnection && singleCard && briefing?.mode !== 'interview'
+          && durationMs === SESSION_SECONDS * 1000;
+        armLimit(session, durationMs);
         return new Response(answer, {
           headers: {
             'Content-Type': 'application/sdp',

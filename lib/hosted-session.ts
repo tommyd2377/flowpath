@@ -8,9 +8,10 @@ import { BriefingGuidanceSchema } from './briefing-guidance';
 import { VoiceContinuationSchema } from './voice-continuation';
 
 export const HOSTED_CONNECTION_MS = SESSION_SECONDS * 1000;
+export const MAX_HOSTED_CONNECTION_MS = 2 * HOSTED_CONNECTION_MS;
 const Frame = z.object({
   id: z.string().uuid(),
-  operation: z.enum(['GET', 'POST', 'DELETE', 'STORY', 'ACTION', 'SCREEN', 'EVENTS']),
+  operation: z.enum(['GET', 'POST', 'DELETE', 'STORY', 'ACTION', 'SCREEN', 'EVENTS', 'EXTEND']),
   sessionId: z.string().uuid(),
   installationId: z.string().uuid(),
   voice: z.string().regex(/^[a-z]{1,20}$/).optional(),
@@ -28,10 +29,11 @@ type LeaseRepository = Pick<GenerationCacheRepository, 'acquireLease' | 'release
 
 // Track only this session for exploration routing and duplicate-ID protection.
 // Other visitors and fresh sessions never compete for the same lease.
-export async function claimHostedSession(repository: LeaseRepository, installationId: string, sessionId: string, now = Date.now()) {
+export async function claimHostedSession(repository: LeaseRepository, installationId: string, sessionId: string, now = Date.now(), canExtend = false) {
   const ownerToken = randomUUID();
   const key = `hosted-installation:${installationId}:${sessionId}`;
-  const active = await repository.acquireLease({ key, ownerToken, now, ttlMs: HOSTED_CONNECTION_MS + 30_000 });
+  const limit = canExtend ? MAX_HOSTED_CONNECTION_MS : HOSTED_CONNECTION_MS;
+  const active = await repository.acquireLease({ key, ownerToken, now, ttlMs: limit + 30_000 });
   if (!active) return null;
   return () => repository.releaseLease(key, ownerToken);
 }
@@ -39,7 +41,7 @@ export async function claimHostedSession(repository: LeaseRepository, installati
 export function serveHostedSession(socket: WebSocket, options: {
   origin: string;
   service: Service;
-  claim: (installationId: string, sessionId: string) => Promise<(() => Promise<void>) | null>;
+  claim: (installationId: string, sessionId: string, canExtend: boolean) => Promise<(() => Promise<void>) | null>;
   lifetimeMs?: number;
 }) {
   const { service, origin } = options;
@@ -62,8 +64,12 @@ export function serveHostedSession(socket: WebSocket, options: {
       socket.send(JSON.stringify(value));
     }
   };
-  const deadline = Date.now() + (options.lifetimeMs ?? HOSTED_CONNECTION_MS);
-  const timer = setTimeout(() => {
+  const startedAt = Date.now();
+  const lifetime = options.lifetimeMs ?? HOSTED_CONNECTION_MS;
+  let canExtend = lifetime >= MAX_HOSTED_CONNECTION_MS;
+  let deadline = startedAt + Math.min(lifetime, HOSTED_CONNECTION_MS);
+  let timer = setTimeout(expire, deadline - startedAt);
+  function expire() {
     // The hosted socket can expire before the provider's later session timer.
     if (continuity && eventStreamId) {
       const event = { type: 'ended', message: 'This voice session reached its time limit.', reason: 'session_limit' };
@@ -71,7 +77,7 @@ export function serveHostedSession(socket: WebSocket, options: {
     }
     socket.close(1000, 'Session limit');
     void close();
-  }, options.lifetimeMs ?? HOSTED_CONNECTION_MS);
+  }
   const setupTimer = setTimeout(() => { if (!postStarted) { socket.close(1000, 'Connection expired'); void close(); } }, 35_000);
   let pong = true;
   const heartbeat = setInterval(() => {
@@ -98,17 +104,35 @@ export function serveHostedSession(socket: WebSocket, options: {
   async function handle(frame: z.infer<typeof Frame>, controller: AbortController) {
     const { id, operation } = frame;
     try {
+      if (operation === 'EXTEND') {
+        const now = Date.now();
+        const remainingMs = startedAt + MAX_HOSTED_CONNECTION_MS - now;
+        // Commit both timers synchronously. Late, duplicate and cross-call
+        // requests must never open another call or reset the usage counters.
+        if (Object.keys(frame).length !== 4 || !canExtend || !release || now < deadline - 30_000 || now >= deadline
+            || !service.extendHostedSession(frame.sessionId, frame.installationId, remainingMs)) {
+          send({ id, status: 409, body: '{"error":"This session cannot be extended."}' });
+          return;
+        }
+        canExtend = false;
+        deadline = startedAt + MAX_HOSTED_CONNECTION_MS;
+        clearTimeout(timer);
+        timer = setTimeout(expire, remainingMs);
+        send({ id, status: 200, body: JSON.stringify({ ok: true, extended: true, remainingMs }) });
+        return;
+      }
       if (operation === 'POST') {
         if (postStarted) { send({ id, status: 409, body: '{"error":"This connection already started a conversation."}' }); return; }
         postStarted = true;
         clearTimeout(setupTimer);
         continuity = !!frame.continuation;
-        release = (await options.claim(frame.installationId, frame.sessionId)) ?? undefined;
+        canExtend = canExtend && frame.newsMode === 'single_card' && frame.briefing?.mode !== 'interview';
+        release = (await options.claim(frame.installationId, frame.sessionId, canExtend)) ?? undefined;
         if (!release) { send({ id, status: 409, body: '{"error":"This voice session is already open. Refresh the page to start a fresh session."}' }); return; }
       }
       // A canceled handshake can still be waiting for its provider ID. Its job
       // must finish cleanup before DELETE confirms that a restart is safe.
-      if (operation === 'DELETE') await startJob;
+      if (operation === 'DELETE') { canExtend = false; await startJob; }
       if (closing || controller.signal.aborted) return;
       if (operation === 'EVENTS') {
         if (eventsStarted) { send({ id, status: 409, body: '{"error":"The event stream is already open."}' }); return; }
@@ -147,7 +171,8 @@ export function serveHostedSession(socket: WebSocket, options: {
           try {
             const value = JSON.parse(body);
             if (value && typeof value === 'object' && !Array.isArray(value)) {
-              body = JSON.stringify({ ...value, remainingMs: Math.max(0, deadline - Date.now()) });
+              body = JSON.stringify({ ...value, remainingMs: Math.max(0, deadline - Date.now()),
+                ...(canExtend && value.ready ? { canExtend: true } : {}) });
             }
           } catch { /* Preserve the service response when it is not JSON. */ }
         }

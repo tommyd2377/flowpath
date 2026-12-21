@@ -1,3 +1,5 @@
+export const NEWS_VOICE_ORIGIN = 'https://flowpath-news-voice-317729996674.us-east4.run.app';
+
 export function validId(value: string | null | undefined): value is string {
   return typeof value === 'string' && /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(value);
 }
@@ -11,7 +13,9 @@ export function localRequest(request: Request, mutation = false, environment: No
   try { publicUrl = new URL(`${url.protocol}//${host}`); }
   catch { return false; }
   if (publicUrl.host !== host) return false;
-  if (environment.VERCEL === '1') {
+  if (environment.K_SERVICE === 'flowpath-news-voice') {
+    if (url.origin !== NEWS_VOICE_ORIGIN || publicUrl.origin !== NEWS_VOICE_ORIGIN) return false;
+  } else if (environment.VERCEL === '1') {
     const allowed = ['flowpathapp.com', 'www.flowpathapp.com', 'news.flowpathapp.com', environment.VERCEL_URL, environment.VERCEL_BRANCH_URL].filter(Boolean);
     if (url.protocol !== 'https:' || !allowed.includes(publicUrl.host)) return false;
   } else if (!loopback.includes(url.hostname) || !loopback.includes(publicUrl.hostname)) {
