@@ -40,6 +40,7 @@ export function voiceCheckIn(transcript: string, working: boolean) {
 export function unansweredRequest(transcript: string) {
   const text = transcript.toLowerCase().replace(/\[[^\]]*\]/g, ' ').replace(/[’]/g, "'")
     .replace(/[^a-z0-9']+/g, ' ').trim().replace(/^(?:(?:and|um|uh|well|hey|okay|so|please|all right) )+/, '');
+  if (/^(?:(?:go|dig|dive) (?:a (?:bit|little) )?deeper|tell me more|elaborate|explain further)(?: please)?$/.test(text)) return true;
   return text.length >= 12 && !/\b(?:don't|do not|never|stop|cancel|are you there|did you hear me|go back|scroll|take me back)\b/.test(text)
     && /^(?:what(?:'s| are| is| did| does| do| will| happened| was| were)|when|why|where|who|how|explain|compare|tell me|give me|look up|search for|can you|could you|would you|i (?:want to|wanna) (?:understand|know))\s+\S/.test(text);
 }

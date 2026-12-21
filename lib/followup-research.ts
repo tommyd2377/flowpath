@@ -6,7 +6,7 @@ import type { EventSnapshot, HeadlineItem, PossibilityNode } from "./atlas/contr
 import type { GenerationCacheRepository } from "./atlas/server/generation-cache";
 import { generationFingerprint } from "./atlas/server/generation-templates";
 import { AtlasApiError } from "./atlas/server/http";
-import { getAtlasModel, getAtlasResponsesAdapter, resolveAtlasServerMode, type AtlasResponsesAdapter, type AtlasServerMode } from "./atlas/server/openai-client";
+import { ATLAS_BRANCH_MODEL, getAtlasModel, getAtlasResponsesAdapter, resolveAtlasServerMode, type AtlasResponsesAdapter, type AtlasServerMode } from "./atlas/server/openai-client";
 import { extractResponseEvidence, researchProvenance } from "./atlas/server/provenance";
 import { atlasSafetyIdentifier } from "./atlas/server/request-guard";
 
@@ -47,6 +47,7 @@ export type FollowupResearchResult = {
 };
 
 export type FollowupResearchInput = {
+  deepAnalysis?: boolean;
   installationId: string;
   question: string;
   context: FollowupContext;
@@ -112,7 +113,7 @@ export function createFollowupResearchService(options: {
       input.visitSignal?.throwIfAborted();
       const mode = options.mode?.() ?? resolveAtlasServerMode(environment);
       if (mode === "fixture" && environment.NODE_ENV === "production") throw requestError("fixture_mode_forbidden", "Fixture mode is unavailable in production.", 503);
-      const model = options.model ?? getAtlasModel();
+      const model = options.model ?? (input.deepAnalysis ? ATLAS_BRANCH_MODEL : getAtlasModel());
       const scope = `${input.installationId}:${input.visitKey ?? "visit"}`;
       const key = generationFingerprint({ scope, question: question.toLocaleLowerCase("en-US"), context: input.context, mode, model });
       for (const [cachedKey, entry] of cached) if (entry.expiresAt <= now()) cached.delete(cachedKey);
@@ -156,7 +157,7 @@ export function createFollowupResearchService(options: {
             try {
               const signal = input.signal ? AbortSignal.any([input.signal, AbortSignal.timeout(FOLLOWUP_TIMEOUT_MS)]) : AbortSignal.timeout(FOLLOWUP_TIMEOUT_MS);
               const response = await (options.adapter ?? getAtlasResponsesAdapter()).parse<ModelResearch>({
-                model, service_tier: "priority", store: false, reasoning: { effort: "low" }, max_output_tokens: 2200,
+                model, service_tier: model === ATLAS_BRANCH_MODEL ? "default" : "priority", store: false, reasoning: { effort: "low" }, max_output_tokens: 2200,
                 input: [
                   { role: "system", content: RESEARCH_INSTRUCTIONS },
                   { role: "user", content: JSON.stringify({ question, context: input.context }) },

@@ -8,7 +8,7 @@ import { DetailTargetSchema, ScrollArgsSchema, catalogScreenReady, pathScreenRea
 import { SINGLE_CARD_INSTRUCTIONS, SINGLE_CARD_TOOLS, VOICE_INSTRUCTIONS, VOICE_TOOLS, type ExplorationBackend, type VoiceControl, type VoiceControlOptions, type VoiceStatus } from './voice-tools';
 import { createInterviewControl } from './briefing-interview';
 import { iphoneNavigation, storyReference, unansweredRequest, voiceCheckIn, wantsMoreHeadlines } from './iphone-navigation';
-import { iphoneEngagement } from './iphone-engagement';
+import { iphoneEngagement, isDeepStoryQuestion, mentionsHeadline } from './iphone-engagement';
 import { displayResult, emptyDisplay, InsightSchema, ResearchDisplaySchema, type ExplorationAction, type ExplorationDisplay, type ResearchDisplay } from './visual-contracts';
 import { storyCatalogMetadata, toStoryHeadline, type CuratedStory } from './story-contracts';
 import { EventSnapshotSchema } from './atlas/contracts';
@@ -536,7 +536,7 @@ export function createRealtimeControl(options: Options): VoiceControl {
   };
   type AnswerCard = Pick<ExplorationDisplay, 'insight' | 'research'>;
   async function execute(name: string, rawArgs: string, signal: AbortSignal, turnId: string,
-    stageCard: (fields: Partial<AnswerCard>) => void, focusedAtStart?: string, followUpResearch?: ResearchDisplay) {
+    stageCard: (fields: Partial<AnswerCard>) => void, deepAnalysis: boolean, focusedAtStart?: string, followUpResearch?: ResearchDisplay) {
     if (++toolCalls > 64) throw new Error('This conversation has reached its tool limit.');
     let version = revision;
     let silent = false;
@@ -712,10 +712,10 @@ export function createRealtimeControl(options: Options): VoiceControl {
               // A general question on the briefing can still use web research.
               // Do not attach it to the last open story or reopen that screen.
               if (options.singleCard && (display.view === 'stories' || !display.headline)) {
-                return { findingsForSpeech: await options.exploration.search(options.installationId, question.trim(), signal) };
+                return { findingsForSpeech: await options.exploration.search(options.installationId, question.trim(), signal, undefined, deepAnalysis) };
               }
               display = { ...display, view: 'exploration' };
-              return options.exploration.search(options.installationId, question.trim(), signal, story);
+              return options.exploration.search(options.installationId, question.trim(), signal, story, deepAnalysis);
             }
             if (!story) return { error: 'Choose a headline before exploring paths.' };
             if (name === 'retry_story') {
@@ -823,6 +823,12 @@ export function createRealtimeControl(options: Options): VoiceControl {
       lastHeadlineRequestAt = readMoreHeadlines ? Date.now() : 0;
       const series = options.singleCard && (display.view === 'exploration' && story || engagement === 'deeper' && (number || focusedId))
         && annualComparison(spoken) ? spoken : undefined;
+      // A named story can be discussed after the user clears the highlight.
+      // Title matching can choose the model, never a story to open.
+      const deepAnalysis = Boolean(options.singleCard && !command && !readMoreHeadlines && engagement !== 'sources'
+        && (series || isDeepStoryQuestion(spoken))
+        && (onList ? number || focusedId || (display.stories ?? currentContext().currentScreen?.visibleStories)
+          ?.some(item => mentionsHeadline(spoken, item.title)) : display.view === 'exploration' && story));
       if (greetingOnly) {
         trace('speech incomplete', { turnId, reason: 'greeting only' });
         return { text: 'What would you like to do?' };
@@ -854,7 +860,7 @@ export function createRealtimeControl(options: Options): VoiceControl {
         if (options.singleCard && name === 'search_web') searchStage = 'searching';
         const began = Date.now();
         try {
-          const response = await execute(name, args, task, turnId, stageCard, focusedAtStart, followUpResearch);
+          const response = await execute(name, args, task, turnId, stageCard, deepAnalysis, focusedAtStart, followUpResearch);
           if (readMoreHeadlines && name === 'scroll_page' && !('error' in response.data)) response.silent = false;
           if (name === 'search_web' && focusedAtStart && 'findingsForSpeech' in response.data) {
             followUpResearch = ResearchDisplaySchema.safeParse(response.data.findingsForSpeech).data;
@@ -926,7 +932,7 @@ export function createRealtimeControl(options: Options): VoiceControl {
       if (options.singleCard) focusedAtStart = focusedStory();
       trace('assistant context', { turnId, ...screenFields(context.currentScreen?.screen),
         screenAge: observedScreen ? String(Date.now() - observedScreen.at) : 'unknown' });
-      const answer = await runLiveBackend({ apiKey: options.apiKey, fetch: options.fetch, signal,
+      const answer = await runLiveBackend({ apiKey: options.apiKey, fetch: options.fetch, signal, deepAnalysis,
         // Keep all cited years in the Answer panel. A spoken condensation of
         // the findings must not replace the underlying series on the phone.
         ...(series ? { requireTool: 'search_web', maxToolRounds: 1 } : {}),

@@ -269,6 +269,26 @@ test("a voice follow-up can search without selecting any headline", async t => {
   assert.deepEqual(await h.service.restore(h.installationId), { selectedHeadline: null });
 });
 
+test("deep iPhone research uses Astra and keeps its cached result separate from ordinary Luna research", async t => {
+  const h = harness(t);
+  const ordinary = await h.service.search(h.installationId, QUESTION);
+  const deep = await h.service.search(h.installationId, QUESTION, undefined, undefined, true);
+
+  assert.ok("status" in ordinary && ordinary.status === "supported");
+  assert.ok("status" in deep && deep.status === "supported");
+  assert.equal(h.adapter.calls.length, 2);
+  assert.equal(h.adapter.calls[0].request.model, "gpt-6-luna");
+  assert.equal(h.adapter.calls[0].request.service_tier, "priority");
+  assert.equal(h.adapter.calls[1].request.model, "gpt-6.3-astra");
+  assert.equal(h.adapter.calls[1].request.service_tier, "default");
+  assert.equal(h.adapter.calls[1].request.max_tool_calls, 1);
+  assert.equal(h.adapter.calls[1].options.maxRetries, 0);
+
+  await h.service.search(h.installationId, QUESTION);
+  await h.service.search(h.installationId, QUESTION, undefined, undefined, true);
+  assert.equal(h.adapter.calls.length, 2);
+});
+
 test("failed selection B searches only B metadata and never leaks saved story A", async t => {
   const h = harness(t);
   const service = createExplorationService({ repository: h.repository, research: h.research, headlines: async () => ({ items: FIXTURE_HEADLINES }), generation: {

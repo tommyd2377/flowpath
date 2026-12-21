@@ -68,6 +68,7 @@ test('spoken headline requests continue after scrolling and a problem question d
   assert.equal(scroll.scroll?.direction, 'down');
   confirm(h, scroll, 'stories'); await turns();
   assert.equal(h.requests.length, 2, 'a spoken headline request continues after the scroll');
+  assert.ok(h.requests.every(r => r.model === 'gpt-6-luna' && r.service_tier === 'priority'));
   const before = h.events.filter(event => event.type === 'screen_request' && event.scroll).length;
   h.socket.user("What's the problem?", 'problem'); await turns();
   assert.equal(h.events.filter(event => event.type === 'screen_request' && event.scroll).length, before);
@@ -227,7 +228,20 @@ test('ordinary web sessions retain existing model-mediated navigation', async t 
   h.control.selectStory(catalog.items[0].id); await turns();
   h.socket.user('scroll down', 'legacy'); await turns();
   assert.equal(h.requests.length, 1);
+  h.socket.user('Go deeper', 'legacy-depth'); await turns();
+  assert.equal(h.requests[1].model, 'gpt-6-luna');
   assert.equal(h.events.some(event => event.type === 'screen_request'), false);
+});
+
+test('a deeper question inside an open story selects Astra only for that turn', async t => {
+  const h = await setup({ diagnostics: false }); t.after(() => h.control.close());
+  h.control.selectStory(catalog.items[0].id); await turns();
+  h.socket.user('Go deeper', 'deep'); await turns();
+  confirm(h, lastRequest(h), 'exploration'); await turns();
+  h.socket.user('Give me a quick summary', 'recap'); await turns();
+  assert.deepEqual(h.requests.map(r => [r.model, r.service_tier]), [
+    ['gpt-6.3-astra', 'default'], ['gpt-6-luna', 'priority'],
+  ]);
 });
 
 test('a stale screen is refreshed before an answer uses it', async t => {
@@ -365,6 +379,7 @@ test('a wider annual comparison uses one search and delivers all cited years ins
   confirm(h, lastRequest(h), 'exploration'); await turns();
   assert.deepEqual(h.requests[0].tool_choice, { type: 'function', name: 'search_web' });
   assert.deepEqual(h.requests[1].tools, []);
+  assert.ok(h.requests.every(r => r.model === 'gpt-6.3-astra'));
   assert.equal(calls, 1);
   assert.deepEqual(latestView(h).research?.findings, findings);
   assert.equal(latestView(h).research?.annual, true);
@@ -447,19 +462,22 @@ test('delegated and unprompted check-ins preserve one search while actual naviga
   }
 });
 
-test('an unanswered question is handled once, even when a late delegation follows', async t => {
-  t.mock.timers.enable({ apis: ['setTimeout'] });
-  const h = await setup({ diagnostics: false }); t.after(() => h.control.close());
-  h.control.selectStory(catalog.items[0].id); await turns();
-  h.socket.frame({ type: 'session.input_transcript.delta', delta: 'How will this affect commuters?', start_ms: 10, end_ms: 1200 });
-  t.mock.timers.tick(3300); await turns();
-  assert.equal(confirm(h, lastRequest(h), 'exploration'), true); await turns();
-  assert.equal(h.requests.length, 1);
-  h.socket.frame({ type: 'session.delegation.created', offset_ms: 1300, delegation: { id: 'late', target: 'client' } });
-  t.mock.timers.tick(5000); await turns();
-  assert.equal(h.requests.length, 1);
-  assert.equal(h.socket.sent.filter(e => e.content === 'Grounded answer.').length, 1);
-});
+for (const delta of ['How will this affect commuters?', 'Go deeper']) {
+  test('an unanswered question is handled once, even when a late delegation follows: ' + delta, async t => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const h = await setup({ diagnostics: false }); t.after(() => h.control.close());
+    h.control.selectStory(catalog.items[0].id); await turns();
+    h.socket.frame({ type: 'session.input_transcript.delta', delta, start_ms: 10, end_ms: 1200 });
+    t.mock.timers.tick(3300); await turns();
+    assert.equal(confirm(h, lastRequest(h), 'exploration'), true); await turns();
+    assert.equal(h.requests.length, 1);
+    assert.equal(h.requests[0].model, 'gpt-6.3-astra');
+    h.socket.frame({ type: 'session.delegation.created', offset_ms: 1300, delegation: { id: 'late', target: 'client' } });
+    t.mock.timers.tick(5000); await turns();
+    assert.equal(h.requests.length, 1);
+    assert.equal(h.socket.sent.filter(e => e.content === 'Grounded answer.').length, 1);
+  });
+}
 
 test('an answer or a manual navigation cancels recovery for an unanswered question', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
@@ -600,10 +618,21 @@ async function highlightFirst(h: Harness) {
   return { request, focus };
 }
 
+test('a named headline still gets Astra after browsing clears focus, without guessing which story to open', async t => {
+  const h = await setup(); t.after(() => h.control.close());
+  await highlightFirst(h);
+  h.socket.user('Let me browse', 'browse'); await turns();
+  assert.equal(latestView(h).spotlightStoryId, null);
+  h.socket.user('Explain the implications of the transit plan', 'by-title'); await turns();
+  assert.equal(h.requests[0].model, 'gpt-6.3-astra');
+  assert.equal(latestView(h).view, 'stories');
+});
+
 test('a deeper request opens and confirms the focused story before research', async t => {
   const question = 'Look up more about this story';
   const h = await setup({ output: [liveTool('search_web', { question })], overrides: {
-    search: async (_installation, _question, _signal, id) => {
+    search: async (_installation, _question, _signal, id, deepAnalysis) => {
+      assert.equal(deepAnalysis, true);
       assert.equal(id, catalog.items[0].id);
       return { kind: 'web_research', status: 'supported', question, researchedAt: new Date().toISOString(),
         findings: [{ text: 'A finding', sourceIds: [] }], implications: [], uncertainties: [], sources: [] };
@@ -617,6 +646,7 @@ test('a deeper request opens and confirms the focused story before research', as
   assert.equal(confirm(h, lastRequest(h), 'exploration'), true);
   await turns();
   assert.equal(h.requests.length, 2);
+  assert.ok(h.requests.every(r => r.model === 'gpt-6.3-astra' && r.service_tier === 'default'));
   assert.equal(latestView(h).research?.findings[0]?.text, 'A finding');
   assert.ok(h.events.some(event => event.type === 'research' && event.busy && event.stage === 'searching'));
 });
@@ -629,6 +659,7 @@ test('a numbered follow-up opens the requested story instead of the previous hig
   assert.equal(confirm(h, lastRequest(h), 'exploration'), true);
   await turns();
   assert.equal(h.requests.length, 1);
+  assert.equal(h.requests[0].model, 'gpt-6.3-astra');
 });
 
 test('asking for sources opens the focused story and confirms the sources panel', async t => {
@@ -649,6 +680,7 @@ test('an explicit request to stay on the list does not open a story', async t =>
   await highlightFirst(h);
   h.socket.user("Don't open this story, explain the background"); await turns();
   assert.equal(latestView(h).view, 'stories');
+  assert.equal(h.requests[0].model, 'gpt-6.3-astra');
 });
 
 test('a voice scroll does not change the subject of the briefing', async t => {

@@ -102,7 +102,7 @@ export type ExplorationBackend = {
   listStories?(signal?: AbortSignal, onUpdate?: (catalog: StoryCatalogResponse) => void): Promise<StoryCatalogResponse>;
   getStoryPreview?(headlineId: string, signal?: AbortSignal): Promise<CuratedStory | null>;
   selectStory(installationId: string, headlineId: string, signal?: AbortSignal, onResearch?: (snapshot: EventSnapshot) => void): Promise<object>;
-  search(installationId: string, question: string, signal?: AbortSignal, expectedHeadlineId?: string): Promise<object>;
+  search(installationId: string, question: string, signal?: AbortSignal, expectedHeadlineId?: string, deepAnalysis?: boolean): Promise<object>;
   execute(installationId: string, name: string, args: Record<string, unknown>, signal?: AbortSignal, expectedHeadlineId?: string): Promise<object>;
 };
 

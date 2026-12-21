@@ -149,7 +149,7 @@ export function createExplorationService(options: {
       return { selectedHeadline: story?.headline ?? null };
     },
 
-    search(installationId: string, question: string, signal?: AbortSignal, expectedHeadlineId?: string): Promise<object> {
+    search(installationId: string, question: string, signal?: AbortSignal, expectedHeadlineId?: string, deepAnalysis?: boolean): Promise<object> {
       const state = stateFor(installationId);
       const checkedQuestion = parse(z.string().trim().min(1).max(1200), question);
       if (expectedHeadlineId !== undefined) parse(z.string().min(8).max(64), expectedHeadlineId);
@@ -173,7 +173,7 @@ export function createExplorationService(options: {
         const graph = story ? await graphFor(installationId, story) : null;
         current();
         const result = await research.search({
-          installationId, question: checkedQuestion,
+          installationId, question: checkedQuestion, deepAnalysis,
           context: {
             headline: headline ? parse(HeadlineItemSchema, headline) : null,
             snapshot: graph?.startResponse.kind === "atlas" ? graph.startResponse.snapshot : null,
@@ -349,6 +349,6 @@ export const explorationService = {
   getDisplay: (installationId: string) => service().getDisplay(installationId),
   restore: (installationId: string) => service().restore(installationId),
   selectStory: (installationId: string, headlineId: string, signal?: AbortSignal, onResearch?: (snapshot: EventSnapshot) => void) => service().selectStory(installationId, headlineId, signal, onResearch),
-  search: (installationId: string, question: string, signal?: AbortSignal, expectedHeadlineId?: string) => service().search(installationId, question, signal, expectedHeadlineId),
+  search: (installationId: string, question: string, signal?: AbortSignal, expectedHeadlineId?: string, deepAnalysis?: boolean) => service().search(installationId, question, signal, expectedHeadlineId, deepAnalysis),
   execute: (installationId: string, name: string, args: Record<string, unknown>, signal?: AbortSignal, expectedHeadlineId?: string) => service().execute(installationId, name, args, signal, expectedHeadlineId),
 };

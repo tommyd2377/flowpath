@@ -40,6 +40,7 @@ test('native single-card sessions require delegated and confirmed navigation', (
   const native = liveSessionConfig([], undefined, true);
   assert.notEqual(native.instructions, standard.instructions);
   assert.match(native.instructions, /delegate immediately/);
+  assert.match(native.instructions, /delegate deeper news questions/);
   assert.match(native.instructions, /without a confirmed result/);
   assert.match(native.instructions, /single conversation information card/);
 });
