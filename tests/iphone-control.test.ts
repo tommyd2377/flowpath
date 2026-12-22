@@ -928,3 +928,84 @@ test('fragmented conversational return executes without a model handoff', async 
   assert.equal(confirm(h, request, 'stories'), true);
   await turns();
 });
+
+test('a revised question replaces an active search, even if the old response arrives last', async t => {
+  const first = 'Search for changes to the rail service';
+  const revised = 'Specifically, what happens to weekend trains?';
+  const result = (question: string) => ({ kind: 'web_research', status: 'supported', question,
+    researchedAt: new Date().toISOString(), findings: [{ text: 'Service details', sourceIds: [] }],
+    implications: [], uncertainties: [], sources: [] });
+  let finish!: (value: object) => void;
+  const delayed = new Promise<object>(resolve => { finish = resolve; });
+  const queries: string[] = [];
+  let initialSignal: AbortSignal | undefined;
+  const h = await setup({ output: [liveTool('search_web', { question: first })],
+    secondOutput: [liveTool('search_web', { question: revised })], overrides: {
+      search: async (_id, query, signal) => {
+        queries.push(query);
+        if (query === first) { initialSignal = signal; return delayed; }
+        return result(query);
+      },
+    } });
+  t.after(() => h.control.close());
+  h.control.selectStory(catalog.items[0].id); await turns();
+  h.socket.user(first, 'first'); await turns();
+  confirm(h, lastRequest(h), 'exploration'); await turns();
+  assert.deepEqual(queries, [first]);
+  h.socket.user(revised, 'second'); await turns();
+  assert.ok(initialSignal?.aborted);
+  assert.deepEqual(queries, [first, revised]);
+  finish(result(first)); await turns();
+  assert.equal(latestView(h).research?.question, revised);
+  assert.equal(h.events.filter(e => e.type === 'display' && e.display.research).length, 1);
+  const stages = h.events.filter(e => e.type === 'research');
+  assert.ok(stages.some(e => e.stage === 'superseded'));
+  assert.ok(!stages.some(e => e.stage === 'unavailable'));
+  assert.equal(stages.at(-1)?.busy, false);
+});
+
+test('failed or empty searches finish with a single honest card, without a false preparing status or a retry', async t => {
+  const question = 'What changed in the rail plan?';
+  for (const mode of ['reject', 'unavailable', 'empty']) {
+    let calls = 0;
+    const h = await setup({ output: [liveTool('search_web', { question })],
+      overrides: { search: async () => {
+        calls++;
+        if (mode === 'reject') throw new Error('private failure');
+        return { kind: 'web_research', status: mode === 'empty' ? 'partial' : 'unavailable', question,
+          researchedAt: new Date().toISOString(), findings: [], implications: [], uncertainties: [], sources: [] };
+      } } });
+    t.after(() => h.control.close());
+    h.control.selectStory(catalog.items[0].id); await turns();
+    h.socket.user(question); await turns();
+    confirm(h, lastRequest(h), 'exploration'); await turns();
+    const statuses = h.events.filter(e => e.type === 'research');
+    assert.ok(statuses.some(e => e.stage === 'unavailable'));
+    assert.ok(!statuses.some(e => e.stage === 'summarizing'));
+    assert.equal(statuses.at(-1)?.busy, false);
+    assert.equal(latestView(h).research?.status, 'unavailable');
+    assert.match(latestView(h).research!.uncertainties[0], /try again|different question/i);
+    assert.equal(h.events.filter(e => e.type === 'display' && e.display.research).length, 1);
+    assert.equal(calls, 1);
+    assert.equal(h.requests.length, 1);
+    assert.doesNotMatch(JSON.stringify([h.socket.sent, h.events]), /private failure/);
+  }
+});
+
+test('a failed spoken summary still shows the validated research once', async t => {
+  const question = 'Check the new weekend timetable';
+  const h = await setup({ output: [liveTool('search_web', { question })], secondOutput: [],
+    overrides: { search: async () => ({ kind: 'web_research', status: 'supported', question,
+      researchedAt: new Date().toISOString(), findings: [{ text: 'One later train.', sourceIds: ['s01'] }],
+      implications: [], uncertainties: [], sources: [{ id: 's01', title: 'Schedule', url: 'https://example.com/train', domain: 'example.com' }] }) } });
+  t.after(() => h.control.close());
+  h.control.selectStory(catalog.items[0].id); await turns();
+  h.socket.user(question); await turns();
+  confirm(h, lastRequest(h), 'exploration'); await turns();
+  assert.equal(h.requests.length, 2);
+  assert.equal(latestView(h).research?.findings[0].text, 'One later train.');
+  assert.equal(latestView(h).research?.sources[0].id, 's01');
+  assert.equal(latestView(h).insight, null);
+  assert.equal(h.events.filter(e => e.type === 'display' && e.display.research).length, 1);
+  assert.equal(h.events.filter(e => e.type === 'research').at(-1)?.busy, false);
+});

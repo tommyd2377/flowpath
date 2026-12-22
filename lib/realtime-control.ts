@@ -709,13 +709,18 @@ export function createRealtimeControl(options: Options): VoiceControl {
                 return { error: 'Provide one research question between 1 and 1200 characters.' };
               }
               stopBriefing();
-              // A general question on the briefing can still use web research.
-              // Do not attach it to the last open story or reopen that screen.
-              if (options.singleCard && (display.view === 'stories' || !display.headline)) {
-                return { findingsForSpeech: await options.exploration.search(options.installationId, question.trim(), signal, undefined, deepAnalysis) };
-              }
-              display = { ...display, view: 'exploration' };
-              return options.exploration.search(options.installationId, question.trim(), signal, story, deepAnalysis);
+              // A general question on the briefing stays speech-only. Only the
+              // current story can receive a completed answer or failure card.
+              const speechOnly = options.singleCard && (display.view === 'stories' || !display.headline);
+              if (!speechOnly) display = { ...display, view: 'exploration' };
+              const query = question.trim();
+              const result = await options.exploration.search(options.installationId, query, signal,
+                speechOnly ? undefined : story, deepAnalysis).catch(error => {
+                if (!options.singleCard || signal.aborted || version !== revision || closed) throw error;
+                return { kind: 'web_research', status: 'unavailable', question: query, researchedAt: new Date().toISOString(),
+                  findings: [], implications: [], sources: [], uncertainties: ['The search couldn’t finish. Ask me to try again.'] };
+              });
+              return speechOnly ? { findingsForSpeech: result } : result;
             }
             if (!story) return { error: 'Choose a headline before exploring paths.' };
             if (name === 'retry_story') {
@@ -739,6 +744,22 @@ export function createRealtimeControl(options: Options): VoiceControl {
       const result = await operation(); signal.throwIfAborted();
       if (closed || version !== revision && name !== 'choose_story') throw new DOMException('Cancelled', 'AbortError');
       const next = updateDisplay(result);
+      if (options.singleCard && name === 'search_web') {
+        const research = 'findingsForSpeech' in result ? ResearchDisplaySchema.safeParse(result.findingsForSpeech).data
+          : next !== display ? next.research : null;
+        const usable = research && research.status !== 'unavailable' && research.findings.some(item => item.text.trim());
+        searchStage = usable ? 'summarizing' : undefined;
+        if (!usable) {
+          emit({ type: 'research', stage: 'unavailable', busy: pending > 0, message: '', revision });
+          if (research && next !== display) {
+            const message = research.status === 'unavailable' ? 'The search couldn’t finish. Ask me to try again.'
+              : 'I couldn’t verify that from the available sources. Try a different question.';
+            stageCard({ insight: null, research: { ...research, status: 'unavailable', findings: [],
+              implications: [], uncertainties: [message] } });
+            return { data: { error: message }, directText: message, silent: false };
+          }
+        }
+      }
       if (next !== display) {
         if (options.singleCard && name === 'search_web') stageCard({ research: next.research });
         else { display = next; emit({ type: 'display', display, revision }); }
@@ -746,7 +767,6 @@ export function createRealtimeControl(options: Options): VoiceControl {
       const failed = 'error' in result || (options.singleCard && 'outcome' in result && result.outcome !== 'ok');
       return { data: result, silent: silent && !failed };
     } finally {
-      if (name === 'search_web' && searchStage && !signal.aborted && turnId === String(turn)) searchStage = 'summarizing';
       if (!closed && !signal.aborted) emit({ type: 'research', busy: pending > 0, message: '', revision });
     }
   }
@@ -758,16 +778,23 @@ export function createRealtimeControl(options: Options): VoiceControl {
     socketFactory: options.socketFactory ? (url) => options.socketFactory!(url, options.apiKey) : undefined,
     onFatal: () => { if (!closed) { void close('The voice connection was interrupted.', 'provider'); options.onFatal(); } },
     onUsage: usage => { emit({ type: 'usage', ...usage }); },
-    onTaskError: message => trace('voice task failed', { turnId: String(turn), reason: message }),
+    onTaskError: message => {
+      trace('voice task failed', { turnId: String(turn), reason: message });
+      if (searchStage && !closed) {
+        searchStage = undefined;
+        emit({ type: 'research', stage: 'unavailable', busy: false, message: 'I couldn’t finish that search. Ask me to try again.', revision });
+      }
+    },
     onLateDelegation: () => trace('handoff ignored', { turnId: String(turn), reason: 'speech already handled or superseded' }),
     checkIn: options.singleCard ? checkIn : undefined,
     // Narrating the app-owned guide must not start a fresh backend job from
     // the same old user request. A new user transcript unlocks delegation.
     acceptDelegation: () => guidedRequestVersion === undefined || userTranscriptVersion > guidedRequestVersion,
     onBusy: busy => {
+      const superseded = busy && searchStage !== undefined;
       searchStage = undefined;
       idle.observeBusy(busy || pending > 0 || openingPending);
-      emit({ type: 'research', busy: busy || pending > 0, message: '', revision });
+      emit({ type: 'research', busy: busy || pending > 0, message: '', revision, ...(superseded ? { stage: 'superseded' as const } : {}) });
       if (!busy) { walkthrough.tick(); offerWalkthrough(); }
     },
     onTranscript: fragment => {
@@ -952,7 +979,14 @@ export function createRealtimeControl(options: Options): VoiceControl {
           + (readMoreHeadlines ? ' The listener asked to hear more headlines. After scrolling, describe a few newly visible headlines aloud without repeating the previous ones. If the end is reached, say so.' : '')
           + (engagement === 'deeper' ? ' The listener asked to explore the displayed story. The app opened it. Answer their actual question, and for follow-up research use search_web and show_analysis to present the result on screen.' : '')
           : VOICE_INSTRUCTIONS, context: { ...context, ...conversation }, tools,
-        onUsage: usage => emit({ type: 'backend_usage', usage }), execute: runTool });
+        onUsage: usage => emit({ type: 'backend_usage', usage }), execute: runTool }).catch(error => {
+          // A failed spoken synthesis must not swallow verified findings.
+          if (signal.aborted || closed || !options.singleCard || stagedRevision !== revision ||
+              display.view !== 'exploration' || !story || display.headline?.id !== story ||
+              !stagedCard?.research?.findings.length) throw error;
+          stagedCard.insight = null;
+          return { text: 'I couldn’t finish the spoken summary. I’ve sent the findings and sources to your screen.', silent: false };
+        });
       if (options.singleCard && stagedCard && !signal.aborted && !closed && stagedRevision === revision &&
           story && display.view === 'exploration' && display.headline?.id === story) {
         display = { ...display, ...stagedCard };

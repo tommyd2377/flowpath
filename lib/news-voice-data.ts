@@ -22,6 +22,8 @@ type Dependencies = {
   repository: Pick<GenerationCacheRepository, 'acquireLease' | 'hasOwnedLease' | 'releaseLease'>;
   exploration: typeof explorationService;
   hosted: boolean;
+  now?: () => number;
+  wait?: (milliseconds: number) => Promise<void>;
 };
 
 export async function handleVoiceData(request: Request, deps: Dependencies): Promise<Response> {
@@ -52,7 +54,12 @@ export async function handleVoiceData(request: Request, deps: Dependencies): Pro
   const { installationId, sessionId, ownerToken } = parsed;
   const key = `hosted-installation:${installationId}:${sessionId}`;
   const encoder = new TextEncoder();
+  // The voice relay may close its response reader before the host reports
+  // an aborted request. Propagate either signal without releasing a live lease early.
+  const disconnected = new AbortController();
+  const signal = AbortSignal.any([request.signal, disconnected.signal]);
   const stream = new ReadableStream({
+    cancel() { disconnected.abort(); },
     async start(controller) {
       const write = (value: object) => { try { controller.enqueue(encoder.encode(JSON.stringify(value) + '\n')); } catch { /* Client disconnected. */ } };
       try {
@@ -70,20 +77,27 @@ export async function handleVoiceData(request: Request, deps: Dependencies): Pro
           let locked = false;
           try {
             if (stateful) {
-              const deadline = Date.now() + 4_000;
-              while (!request.signal.aborted && Date.now() < deadline) {
-                locked = await deps.repository.acquireLease({ key: lockKey, ownerToken: lockOwner, now: Date.now(), ttlMs: 330_000 });
+              const now = deps.now ?? Date.now;
+              const wait = deps.wait ?? (milliseconds => new Promise<void>(resolve => setTimeout(resolve, milliseconds)));
+              // A canceled search can still be releasing its lease remotely.
+              const started = now();
+              const deadline = started + (parsed.op === 'search' ? 15_000 : 4_000);
+              while (!signal.aborted && now() < deadline) {
+                locked = await deps.repository.acquireLease({ key: lockKey, ownerToken: lockOwner, now: now(), ttlMs: 330_000 });
                 if (locked) break;
-                await new Promise(resolve => setTimeout(resolve, 100));
+                // Back off during long cleanup to bound database traffic.
+                const elapsed = now() - started;
+                await wait(Math.min(elapsed < 1_000 ? 100 : 500, Math.max(0, deadline - now())));
               }
-              if (!locked || request.signal.aborted || !await deps.repository.hasOwnedLease(key, ownerToken, Date.now())) throw new Error();
+              if (!locked || signal.aborted || !await deps.repository.hasOwnedLease(key, ownerToken, now())) throw new Error();
+              signal.throwIfAborted();
             }
             switch (parsed.op) {
-              case 'listStories': result = await deps.exploration.listStories(request.signal, update => write({ update })); break;
-              case 'getStoryPreview': result = await deps.exploration.getStoryPreview(parsed.headlineId, request.signal); break;
-              case 'selectStory': result = await deps.exploration.selectStory(installationId, parsed.headlineId, request.signal, update => write({ update })); break;
-              case 'search': result = await deps.exploration.search(installationId, parsed.question, request.signal, parsed.expectedHeadlineId, parsed.deepAnalysis); break;
-              case 'execute': result = await deps.exploration.execute(installationId, parsed.name, parsed.args, request.signal, parsed.expectedHeadlineId); break;
+              case 'listStories': result = await deps.exploration.listStories(signal, update => write({ update })); break;
+              case 'getStoryPreview': result = await deps.exploration.getStoryPreview(parsed.headlineId, signal); break;
+              case 'selectStory': result = await deps.exploration.selectStory(installationId, parsed.headlineId, signal, update => write({ update })); break;
+              case 'search': result = await deps.exploration.search(installationId, parsed.question, signal, parsed.expectedHeadlineId, parsed.deepAnalysis); break;
+              case 'execute': result = await deps.exploration.execute(installationId, parsed.name, parsed.args, signal, parsed.expectedHeadlineId); break;
             }
           } finally {
             if (locked) await deps.repository.releaseLease(lockKey, lockOwner);

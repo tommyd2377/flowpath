@@ -114,7 +114,7 @@ export type VoiceStatus =
   | ({ type: 'usage' } & LiveUsage)
   | { type: 'backend_usage'; usage: { inputTokens?: number; outputTokens?: number; totalTokens?: number } }
   | ScreenRequest
-  | { type: 'research'; busy: boolean; message: string; revision: number; catalogPending?: boolean; stage?: 'searching' | 'summarizing' }
+  | { type: 'research'; busy: boolean; message: string; revision: number; catalogPending?: boolean; stage?: 'searching' | 'summarizing' | 'unavailable' | 'superseded' }
   | { type: 'story'; headlineId: string; revision: number }
   | { type: 'display'; display: ExplorationDisplay; revision: number }
   | { type: 'ended'; message: string; error?: boolean; reason?: 'idle' | 'session_limit' | 'provider' | 'server' };
