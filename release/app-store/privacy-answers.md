@@ -2,15 +2,15 @@
 
 This worksheet is not a completed App Store privacy label or legal assessment. Determine the actual data practices for the final native app, FlowPath production backend and each third-party service before answering in App Store Connect. Apple requires developers to account for relevant third-party practices as well as their own. See [App Privacy Details](https://developer.apple.com/app-store/app-privacy-details/) and [privacy guidance](https://developer.apple.com/app-store/review/guidelines/#privacy).
 
-## Optional issue reports in 1.0 (14)
+## Optional issue reports in 1.1 (20)
 
-The [report screen](../../ios/FlowPathNews/IssueReport.swift) keeps marks in memory. The user reviews one report at a time and chooses whether to include technical details, copy the text or send an email. No report is transmitted automatically. The technical timeline contains fixed labels, relative times and screen names. It excludes interview events, audio, transcripts, screenshots, headlines and identifiers. People can type their own notes.
+The [report screen](../../ios/FlowPathNews/IssueReport.swift) keeps marks in memory. The user selects one or more marked moments to review in a single report and chooses whether to include technical details, copy the text or send an email. No report is transmitted automatically. The public build’s technical timeline includes fixed labels, relative times, session extension outcomes, screen names and story positions. It excludes interview events, audio, transcripts, screenshots, headlines and identifiers. People can type their own notes.
 
 Before release, confirm the support inbox, who can access it, retention and deletion practices, and the public privacy page. Check email address, customer support content and diagnostics against Apple's [optional disclosure criteria](https://developer.apple.com/app-store/app-privacy-details/). An optional send button alone does not settle disclosure. Review the separate voice and briefing flows as well.
 
 ## Implemented in the iPhone project
 
-The app uses UserDefaults for the installation UUID, voice choice, captions, and AI permissions. A normal launch requests a shared briefing. The first AI story request and the first voice session present consent prompts. An idle user can withdraw permission in About. The app requests microphone access only when starting voice. It stops the session on backgrounding and clears its caption text when the voice ends. Live screen awareness sends structured details about this app's visible content. It does not capture device screenshots.
+The app uses UserDefaults for the installation UUID, appearance, app color, voice choice, captions and AI permissions. A normal launch requests a shared briefing. The first AI story request and the first voice session present consent prompts. An idle user can withdraw permission in About. The app requests microphone access only when starting voice. It stops the session on backgrounding and clears its caption text when the voice ends. Live screen awareness sends structured details about this app's visible content. It does not capture device screenshots.
 
 The app manifest lists UserDefaults reason CA92.1 and does not declare tracking. The pinned WebRTC framework also ships its own privacy manifest. These files do not settle the App Store data collection answers. Confirm the server and provider practices below.
 

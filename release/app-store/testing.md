@@ -1,5 +1,29 @@
 # iPhone release testing
 
+## December 22, 2026 · 1.1 (20)
+
+- The publisher submitted 1.1 (20). App Store Connect showed **Waiting for Review** after the English (U.S.) [listing](en-US/listing.md) was updated to use the original 1.0 promotional text and description with one revised sentence about the ten-minute limit. What’s New stayed unchanged.
+
+- The publisher checked FlowPath News Test on the iPhone 16e after the headline list fix. The build passed 57 unit tests and seven focused offline UI checks. Preparing the listing did not include a new live voice call.
+- Xcode validated and uploaded the signed iPhone release archive to App Store Connect. The app's debug symbols match the release binary. Apple warned that the separate WebRTC framework symbols were missing, which can limit crash reports for that framework.
+- Verified the saved English (U.S.) promotional text, description, What's New and App Review notes. Media Manager showed the same six build 20 screenshots in order at both 1320 × 2868 and 1206 × 2622.
+- After the publisher saved the encryption answers, App Store Connect cleared the missing compliance notice. The [version draft](https://appstoreconnect.apple.com/apps/6846847508/distribution/ios/version/inflight) reached **Ready for Review** with 1.1 (20) as its only item. The publisher retains the final **Submit for Review** action. Automatic release after approval, territories, pricing and the published privacy answers were unchanged.
+
+## December 22, 2026 · 1.1 (19)
+
+- Xcode updated **FlowPath News Test** on the iPhone 16e from 1.1 (18) to 1.1 (19) and verified the installed version. The App Store app was left alone.
+- All 57 unit and 27 offline UI tests passed on an iPhone 16 with iOS 18.5. They cover the preset colors, custom color storage and contrast, the presence of the system picker, interview setup after relaunch, and dismissing the keyboard without closing the report. The simulator still logged a frame warning when the keyboard appeared. The note and preview remained available after dismissal.
+- All 462 server tests passed. Simulated searches cover changing a question during a search, unavailable results and failed spoken summaries. Health checks passed on both News sites and the voice host. Check a revised question in a live conversation on the phone and try the custom color spectrum in both appearances before submission.
+- The local Release archive passed signature and privacy manifest checks. It contains version 1.1 (19), the App Store bundle ID, the News voice host, seven audio samples, both opaque 1024 px icon variants and the app’s debug symbols. The Test-only transcript option and offline launch flags were absent. Both local screenshot sets have six opaque RGB images, checked at 1320 × 2868 and 1206 × 2622. Apple validation and upload are pending.
+
+## December 22, 2026 · 1.1 (18)
+
+- Xcode installed **FlowPath News Test** in place on the paired iPhone 16e and read back 1.1 (18), previously 1.0 (17). The install left the App Store bundle alone. Launch and live voice testing on the phone remain with the publisher.
+- All 56 unit and 27 UI tests passed on an iPhone 16 simulator with iOS 18.5. The offline tests covered switching appearance, choosing all six colors, retaining settings after relaunch, the interview, previews, navigation, the time extension, grouped reports and in-app help. The time and voice responses used test data. Verify the microphone, timing and interruptions on a real call. Check Reduce Motion on the phone.
+- The earlier “Invalid frame dimension” warning recurred as the keyboard opened in Your Briefing on iOS 18.5. A focused retest verified that the name field remained above the keyboard and both it and Done were tappable. Done, tapping outside and swiping down all preserved the name. The warning remains unexplained.
+- The local signed release archive has the regular app identifier, version 1.1 (18), the dedicated News voice host, seven voice samples, two opaque 1024 px icons and both microphone and camera explanations. Both privacy manifests passed syntax checks. Release omits the Test-only transcript controls and simulation flags. The archive includes the app’s debug symbols. Recheck WebRTC symbols during Apple validation.
+- Both sets of [six screenshots](en-US/screenshots/README.md) use offline sample content with the default light appearance. This local verification does not include Apple validation, upload or review.
+
 ## December 18, 2026 · 1.0 (14) local checks
 
 - The unsigned Release build includes AppIcon, version 1.0 (14) and both permission explanations. Verify the signed archive and successful processing separately.

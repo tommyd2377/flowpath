@@ -4,6 +4,14 @@
       "idiom": "universal",
       "color": {
         "color-space": "srgb",
+        "components": { "red": "0x25", "green": "0x56", "blue": "0xB9", "alpha": "1.000" }
+      }
+    },
+    {
+      "idiom": "universal",
+      "appearances": [{ "appearance": "luminosity", "value": "dark" }],
+      "color": {
+        "color-space": "srgb",
         "components": { "red": "0x9C", "green": "0xB9", "blue": "0xFF", "alpha": "1.000" }
       }
     }

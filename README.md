@@ -71,7 +71,7 @@ Curation ranks up to 20 stories in one Responses request with a 6,000-token outp
 ## Session limits and data
 
 - Different visitors can talk at the same time. Each call owns its own session ID and hosted lease.
-- Each session lasts up to five minutes. The hosted connection closes before its function deadline to leave time for provider cleanup.
+- Sessions start with up to five minutes. On a host with enough time, a compatible iPhone can request five additional minutes once during the last 30 seconds of a news call. The original connection closes by ten minutes. The server reserves 15 seconds before the hosting deadline for cleanup.
 - Disconnect after 45 seconds of inactivity; assistant playback, active user speech, and pending research do not count as inactivity. The browser and server enforce the same boundary, and tapping the wave starts a fresh Live session.
 - At most 1,024 output tokens per response. This and the timers limit usage; they are **not a guaranteed dollar cap**.
 - Manual stop, errors, navigation away, and timeouts close browser audio resources and request server-side hangup. The browser waits for the hangup attempt before processing a manual restart.

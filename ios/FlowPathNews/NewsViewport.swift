@@ -40,6 +40,7 @@ private struct NewsNavigationState: Equatable {
 }
 
 struct NewsViewport<Content: View>: View {
+    @Environment(\.newsTheme) private var theme
     let display: [String: Any]
     let stories: [[String: Any]]
     let busy: Bool
@@ -60,6 +61,8 @@ struct NewsViewport<Content: View>: View {
     @State private var showAnswer = false
     @State private var showSources = false
     @State private var turning = false
+    @State private var switchingPage = false
+    private var transitioning: Bool { switchingPage || turning }
     private var panel: Int { showSources ? 2 : (showAnswer ? 1 : 0) }
     private var readingStory: Bool { latestDisplay["view"] as? String == "exploration" }
     private var anchors: [ContentAnchor] { readingStory ? (showSources ? sourcesAnchors : (showAnswer ? answerAnchors : storyAnchors)) : briefingAnchors }
@@ -184,7 +187,7 @@ struct NewsViewport<Content: View>: View {
     }
 
     private var observationKey: String {
-        guard voiceActive, !turning else { return "" }
+        guard voiceActive, !transitioning else { return "" }
         let state = snapshot()
         guard JSONSerialization.isValidJSONObject(state),
               let data = try? JSONSerialization.data(withJSONObject: state, options: [.sortedKeys]),
@@ -193,7 +196,7 @@ struct NewsViewport<Content: View>: View {
     }
 
     private func emitObservation(force: Bool = false) {
-        guard voiceActive, !turning, latestSceneActive, contextKey == contextKeyForDisplay(display), size.width > 0, size.height > 0 else { return }
+        guard voiceActive, !transitioning, latestSceneActive, contextKey == contextKeyForDisplay(display), size.width > 0, size.height > 0 else { return }
         let key = observationKey
         guard force || key != lastObservation else { return }
         lastObservation = key
@@ -291,14 +294,14 @@ struct NewsViewport<Content: View>: View {
         }
         // A screen receipt should describe the face that actually settled.
         for _ in 0..<24 {
-            if !turning { break }
+            if !transitioning { break }
             try? await Task.sleep(for: .milliseconds(50))
             guard !Task.isCancelled else { return }
         }
         guard !Task.isCancelled, id == lastRequestID else { return }
         guard latestSceneActive else { emit(id, outcome: "hidden"); return }
         guard expectedContext == contextKey else { emit(id, outcome: "view_changed"); return }
-        guard !turning, startingTouch == touchRevision else { emit(id, outcome: "interrupted"); return }
+        guard !transitioning, startingTouch == touchRevision else { emit(id, outcome: "interrupted"); return }
         if let detail = command["detail"] as? [String: Any],
            let section = detail["section"] as? String, let phrase = detail["phrase"] as? String {
             let matches = anchors.filter {
@@ -491,9 +494,9 @@ struct NewsViewport<Content: View>: View {
         let owner = briefing ? $briefingScrollView : (sources ? $sourcesScrollView : (answer ? $answerScrollView : $storyScrollView))
         return ScrollView {
             VStack(spacing: 0) {
-                Color.clear.frame(height: 1).contentAnchor("_top", id: sources ? "sources-top" : (answer ? "answer-top" : "top"))
+                Color.clear.frame(height: 1).contentAnchor("_top", id: briefing ? "briefing-top" : (sources ? "sources-top" : (answer ? "answer-top" : "top")))
                 content(answer).environment(\.sourcesPage, sources)
-                Color.clear.frame(height: 1).contentAnchor("_bottom", id: sources ? "sources-bottom" : (answer ? "answer-bottom" : "bottom"))
+                Color.clear.frame(height: 1).contentAnchor("_bottom", id: briefing ? "briefing-bottom" : (sources ? "sources-bottom" : (answer ? "answer-bottom" : "bottom")))
             }
             .background(ScrollViewAccessor(scrollView: owner)
                 .frame(width: 0, height: 0))
@@ -524,7 +527,7 @@ struct NewsViewport<Content: View>: View {
                 .font(.subheadline.weight(.medium))
                 .frame(minHeight: 44)
         }
-        .foregroundStyle(Color.newsBlue)
+        .foregroundStyle(theme.accent)
         .accessibilityHint("Return to the news briefing")
     }
 
@@ -563,11 +566,22 @@ struct NewsViewport<Content: View>: View {
         let detail = display["view"] as? String == "exploration"
         let key = followUpKey(display)
         return VStack(spacing: 0) {
-            if detail { storyControls(hasAnswer: !key.isEmpty) }
+            if detail {
+                storyControls(hasAnswer: !key.isEmpty)
+                    .transition(reduceMotion ? .identity : .move(edge: .trailing).combined(with: .opacity))
+            }
             viewport(detail: detail, key: key)
-                // Extend the carousel's measured bounds through the home indicator.
-                // All panels have bottom padding for their final link.
-                .ignoresSafeArea(.container, edges: detail ? .bottom : [])
+                // Measure the list and story panels to the screen edge. Their
+                // content padding keeps the final item above the home indicator.
+                .ignoresSafeArea(.container, edges: .bottom)
+        }
+        // Both pages are mounted during the slide. Wait to confirm the new screen
+        // to voice, cancelling the previous wait if the reader navigates again.
+        .onChange(of: detail) { _, _ in switchingPage = !reduceMotion }
+        .task(id: detail) {
+            guard !reduceMotion else { switchingPage = false; return }
+            try? await Task.sleep(for: .seconds(newsPageDuration))
+            if !Task.isCancelled { switchingPage = false }
         }
     }
 
@@ -583,10 +597,15 @@ struct NewsViewport<Content: View>: View {
                         } third: {
                             page(false, sources: true, using: proxy)
                         }
+                        .background(Color.ink)
+                        .transition(reduceMotion ? .identity : .move(edge: .trailing))
+                        .zIndex(1)
                     } else {
                         page(false, briefing: true, using: proxy)
+                            .transition(reduceMotion ? .identity : .offset(x: -geometry.size.width * 0.25).combined(with: .opacity))
                     }
                 }
+                .clipped()
                 .onAppear {
                     size = geometry.size
                     latestDisplay = display
@@ -607,7 +626,7 @@ struct NewsViewport<Content: View>: View {
                 .onChange(of: NewsNavigationState(display)) { old, new in
                     latestDisplay = display
                     guard new.view == "exploration" else {
-                        if old.view != new.view { showSection("_top", id: "top", using: proxy) }
+                        if old.view != new.view { showSection("_top", id: "briefing-top", using: proxy) }
                         return
                     }
                     if old.storyID != new.storyID || old.view != new.view {

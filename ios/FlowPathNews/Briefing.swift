@@ -2,6 +2,7 @@ import SwiftUI
 import FlowPathKit
 
 struct Briefing: View {
+    @Environment(\.newsTheme) private var theme
     @ObservedObject var model: NewsModel
     let busy: Bool
     let voiceActive: Bool
@@ -25,7 +26,7 @@ struct Briefing: View {
                 }
             }
         }
-        .padding(.horizontal, 18).padding(.top, 20).padding(.bottom, 28)
+        .padding(.horizontal, 18).padding(.top, 20).padding(.bottom, 36)
         .contentAnchor("stories", id: "stories")
     }
 
@@ -53,9 +54,9 @@ struct Briefing: View {
                         }.font(.caption).multilineTextAlignment(.trailing)
                         Image(systemName: "arrow.clockwise")
                             .font(.system(size: 14, weight: .semibold)).frame(width: 30, height: 30)
-                            .background(Color.newsBlue.opacity(0.1), in: Circle())
+                            .background(theme.accent.opacity(0.1), in: Circle())
                     }
-                    .foregroundStyle(allowed ? Color.newsBlue : Color.mutedNews)
+                    .foregroundStyle(allowed ? theme.accent : Color.mutedNews)
                     .frame(minHeight: 44)
                 }
                 .buttonStyle(.plain)
@@ -67,6 +68,7 @@ struct Briefing: View {
 }
 
 private struct PreviewableStory: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let number: Int
     let story: [String: Any]
     let title: String
@@ -76,25 +78,29 @@ private struct PreviewableStory: View {
     @State private var pressed = false
     @State private var held = false
 
+    private var previewAnimation: Animation? {
+        reduceMotion ? nil : .smooth(duration: 0.32)
+    }
+
     var body: some View {
         Button {
-            if !held { action() }
-            held = false
+            if held { withAnimation(previewAnimation) { held = false } }
+            else { action() }
         } label: {
             StoryCard(number: number, story: story, title: title,
-                      focused: focused || (previewEnabled && pressed && held))
+                      focused: focused, previewing: previewEnabled && pressed && held)
         }
         .buttonStyle(StoryPress(previewing: held) { down in
             // The button cancels its press when the scroll view takes over.
             // Keep a completed hold consumed through the release action.
             if down { held = false }
-            pressed = down
+            withAnimation(held ? previewAnimation : nil) { pressed = down }
         })
         .task(id: pressed && previewEnabled) {
             guard pressed && previewEnabled else { return }
             try? await Task.sleep(for: .milliseconds(350))
             guard !Task.isCancelled, pressed else { return }
-            held = true
+            withAnimation(previewAnimation) { held = true }
         }
         .accessibilityAction { action() }
     }
@@ -111,10 +117,14 @@ private struct StoryPress: ButtonStyle {
 }
 
 private struct StoryCard: View {
+    @Environment(\.newsTheme) private var theme
     let number: Int
     let story: [String: Any]
     let title: String
     let focused: Bool
+    let previewing: Bool
+    private let card = Color.newsPair(0xFFFFFF, 0x161E2C)
+    private var expanded: Bool { focused || previewing }
     private var scope: String {
         switch story["scope"] as? String {
         case "us": return "U.S. AFFAIRS"
@@ -144,25 +154,31 @@ private struct StoryCard: View {
                 Spacer()
                 Image(systemName: "arrow.up.right").font(.subheadline)
             }
-            .font(.caption2.weight(.semibold)).foregroundStyle(Color.newsBlue)
-            Text(title).font(focused ? .system(.title2, design: .serif, weight: .medium) : .headline)
-                .lineSpacing(2).fixedSize(horizontal: false, vertical: true)
-                .foregroundStyle(Color(hex: 0xF5F7FF))
-            if focused, let summary = story["summary"] as? String, !summary.isEmpty && summary != title {
-                Text(summary).font(.subheadline).lineSpacing(3).lineLimit(4)
-                    .foregroundStyle(Color(hex: 0xC6D0E8))
+            .font(.caption2.weight(.semibold)).foregroundStyle(theme.accent)
+            // Keep the headline fixed under the reader's finger while the preview
+            // reveals the summary. Only voice narration changes the title style.
+            VStack(alignment: .leading, spacing: focused ? 14 : 11) {
+                Text(title).font(focused ? .system(.title2, design: .serif, weight: .medium) : .headline)
+                    .lineSpacing(2).fixedSize(horizontal: false, vertical: true)
+                    .foregroundStyle(Color.newsPair(0x152038, 0xF5F7FF))
+                if expanded, let summary = story["summary"] as? String, !summary.isEmpty && summary != title {
+                    Text(summary).font(.subheadline).lineSpacing(3).lineLimit(4)
+                        .foregroundStyle(Color.newsPair(0x394961, 0xC6D0E8))
+                        .transition(.opacity)
+                }
             }
+            .clipped()
             Text([credit, published].filter { !$0.isEmpty }.joined(separator: "  ·  "))
                 .font(.caption).foregroundStyle(Color.mutedNews)
         }
         .multilineTextAlignment(.leading)
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(focused ? 20 : 17)
-        .background(LinearGradient(colors: [Color(hex: 0x161E2C), Color(hex: focused ? 0x1C305A : 0x161E2C)],
+        .background(LinearGradient(colors: [card, expanded ? theme.previewFill : card],
                                    startPoint: .bottomLeading, endPoint: .topTrailing))
         .clipShape(RoundedRectangle(cornerRadius: 16))
         .overlay(RoundedRectangle(cornerRadius: 16)
-            .strokeBorder(focused ? Color.newsBlue : Color(hex: 0x273650),
-                          lineWidth: focused ? 2 : 1))
+            .strokeBorder(expanded ? theme.accent : Color.newsPair(0xDAE1EE, 0x273650),
+                          lineWidth: expanded ? 2 : 1))
     }
 }

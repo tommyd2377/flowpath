@@ -1,6 +1,8 @@
 # FlowPath News iPhone support and privacy
 
-Build 14 uses flowpathsupport@icloud.com for user-reviewed reports and public support contact. Verify inbox delivery separately. The support and privacy pages explain the optional report, what technical details include and how to leave them out.
+Version 1.1 uses flowpathsupport@icloud.com for user-reviewed reports and public support contact. Verify inbox delivery separately. The support and privacy pages explain the optional report, what technical details include and how to leave them out.
+
+On December 22, 2026, [b26be6c](https://github.com/tommyd2377/flowpath/commit/b26be6c006c1476ceed6f460cb45651da722c661) updated both pages for the News voice host, the five-minute extension and combined reports. Support and Privacy returned HTTP 200 on both flowpathapp.com and news.flowpathapp.com. Check the [in-app pages](../../ios/FlowPathNews/AboutView.swift) against the public text whenever either changes.
 
 Both public pages originally shipped in [9d98203](https://github.com/tommyd2377/flowpath/commit/9d982038cfc6fffeaeb3f9a24f1e821b4772784b) on December 13, 2026. Each returned HTTP 200 without sign-in. The main content matched the local production build and included the [public contact link](https://thomasdevito.me/#contact).
 

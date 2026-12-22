@@ -1,6 +1,12 @@
 # FlowPath News iPhone submission materials
 
-## Current release candidate
+## Version 1.1
+
+[FlowPath News 1.1 (20)](1.1.md) adds Light and Dark appearance, 12 accent colors and a custom color picker, smoother story transitions, in-app help and privacy, combined issue reports and an optional five-minute conversation extension.
+
+The publisher submitted build 20 on December 22, 2026. See the [listing preview](en-US/preview.html) and [verification notes](testing.md).
+
+## Version 1.0
 
 [FlowPath News 1.0 (15)](../../ios/README.md) uses FairGazette for the briefing. Each story’s Sources section includes the group credit and links to the original reporting. The card, hold-to-preview behavior, waveform and story carousel stay the same. The app keeps opt-in issue reports from build 14. [Preview the listing](en-US/preview.html).
 
@@ -40,14 +46,14 @@ On December 13, 2026, [FlowPath News 1.0](https://appstoreconnect.apple.com/apps
 - [Local listing preview with both screenshot sizes](en-US/preview.html)
 - [English product page](en-US/listing.md)
 - [Screenshot order and capture procedure](en-US/screenshots/README.md)
-- [Proposed review notes and publisher checks](app-review.md)
+- [Version 1.1 review notes and publisher checks](1.1.md#notes-for-app-review)
 - [Privacy disclosure worksheet](privacy-answers.md)
 - [Physical-device and release checks](testing.md)
 - [Public privacy and support pages](public-pages.md)
 
 Compare the saved draft with the final signed build, production service and selected territories before submission. If the UI changes, recheck the selected images against [Apple's screenshot specifications](https://developer.apple.com/help/app-store-connect/reference/app-information/screenshot-specifications/). The version page flagged security assessment and generative AI filing requirements for mainland China. Review these if distributing there.
 
-The proposed build 15 uses FairGazette story metadata and links to third-party news reporting. Review [FairGazette’s syndication terms](https://fairgazette.com/open-syndication), including attribution and publisher links, and confirm the treatment of spoken briefings, fallback summaries and third-party research before the Content Rights declaration. The publisher must also determine applicable rights for source material, icons and imagery. Apple’s [content rights guidance](https://developer.apple.com/app-store/review/guidelines/#legal) requires authorization for protected material and third-party services.
+Build 20 continues to use FairGazette story metadata and links to third-party news reporting. Review [FairGazette’s syndication terms](https://fairgazette.com/open-syndication), including attribution and publisher links, and confirm the treatment of spoken briefings, fallback summaries and third-party research before the Content Rights declaration. The publisher must also determine applicable rights for source material, icons and imagery. Apple’s [content rights guidance](https://developer.apple.com/app-store/review/guidelines/#legal) requires authorization for protected material and third-party services.
 
 Do not upload, submit, sign legal declarations or publish from this packet without the user's explicit authorization for those actions.
 

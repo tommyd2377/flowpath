@@ -20,6 +20,7 @@ struct StoryDetail: View {
     let followUp: Bool
 
     @Environment(\.sourcesPage) private var sourcesPage
+    @Environment(\.newsTheme) private var theme
 
     private var headline: [String: Any] { detailRecord(display["headline"]) }
     private var exploration: [String: Any] { detailRecord(display["exploration"]) }
@@ -106,7 +107,7 @@ struct StoryDetail: View {
             detailEyebrow("THE STORY", icon: "globe.americas")
             Text(detailNonempty(headline["title"]) ?? "An idea worth exploring")
                 .font(.system(size: 29, weight: .regular, design: .serif))
-                .foregroundStyle(detailTextColor)
+                .foregroundStyle(Color.detailText)
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityAddTraits(.isHeader)
                 .contentAnchor("StoryTitle", id: headlineID, text: detailText(headline["title"]))
@@ -122,14 +123,14 @@ struct StoryDetail: View {
                 detailField("Why it matters", why)
             }
             Text(metadata.filter { !$0.isEmpty }.joined(separator: " · "))
-                .font(.caption).foregroundStyle(detailMuted)
+                .font(.caption).foregroundStyle(Color.detailMuted)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(22)
-        .background(LinearGradient(colors: [Color(hex: 0x151D2D), Color(hex: 0x1A2850)],
+        .background(LinearGradient(colors: [theme.detailStart, theme.detailEnd],
                                    startPoint: .bottomLeading, endPoint: .topTrailing))
         .clipShape(RoundedRectangle(cornerRadius: 14))
-        .overlay(RoundedRectangle(cornerRadius: 14).stroke(detailBorder, lineWidth: 1))
+        .overlay(RoundedRectangle(cornerRadius: 14).stroke(theme.detailBorder, lineWidth: 1))
         .contentAnchor("storyDetail", id: headlineID, text: [detailText(headline["title"]), summary].joined(separator: " "))
         .contentAnchor("StoryOverview", id: headlineID, text: [detailText(headline["title"]), summary].joined(separator: " "))
     }
@@ -137,7 +138,7 @@ struct StoryDetail: View {
     private var insightSection: some View {
         VStack(alignment: .leading, spacing: 12) {
             detailEyebrow("MORE CONTEXT")
-            Text(detailNonempty(insight["title"]) ?? "Thinking it through").font(.title3.weight(.semibold)).foregroundStyle(detailTextColor)
+            Text(detailNonempty(insight["title"]) ?? "Thinking it through").font(.title3.weight(.semibold)).foregroundStyle(Color.detailText)
                 .contentAnchor("InsightTitle", id: headlineID, text: detailText(insight["title"]))
             ForEach(Array(detailSummaryParagraphs(detailText(insight["summary"])).enumerated()), id: \.offset) { index, paragraph in
                 detailParagraph(paragraph)
@@ -147,8 +148,10 @@ struct StoryDetail: View {
             detailAnchoredList("Assumptions", detailStrings(insight["assumptions"]), kind: "InsightParagraph", prefix: "\(headlineID)-assumptions")
             detailAnchoredList("Signals to watch", detailStrings(insight["signals"]), kind: "InsightParagraph", prefix: "\(headlineID)-signals")
         }.frame(maxWidth: .infinity, alignment: .leading)
-            .padding(20).background(detailCard).clipShape(RoundedRectangle(cornerRadius: 13))
-            .overlay(RoundedRectangle(cornerRadius: 13).stroke(detailBorder, lineWidth: 1))
+            .padding(20).background(LinearGradient(colors: [theme.detailStart, theme.detailEnd],
+                                                   startPoint: .bottomLeading, endPoint: .topTrailing))
+            .clipShape(RoundedRectangle(cornerRadius: 13))
+            .overlay(RoundedRectangle(cornerRadius: 13).stroke(theme.detailBorder, lineWidth: 1))
             .contentAnchor("ConversationInsight", id: headlineID, text: [detailText(insight["title"]), detailText(insight["summary"])].joined(separator: " "))
     }
 
@@ -161,10 +164,10 @@ struct StoryDetail: View {
         return VStack(alignment: .leading, spacing: 14) {
             detailEyebrow("MORE CONTEXT", icon: "globe.americas")
             Text(title)
-                .font(.title3.weight(.semibold)).foregroundStyle(detailTextColor)
+                .font(.title3.weight(.semibold)).foregroundStyle(Color.detailText)
                 .contentAnchor("ResearchTitle", id: headlineID, text: title)
             if !detailText(research["researchedAt"]).isEmpty {
-                Text(detailDate(detailText(research["researchedAt"]))).font(.caption).foregroundStyle(detailMuted)
+                Text(detailDate(detailText(research["researchedAt"]))).font(.caption).foregroundStyle(Color.detailMuted)
             }
             if findings.isEmpty && gaps.isEmpty {
                 detailParagraph("I couldn’t verify this answer from the available sources.")
@@ -182,8 +185,10 @@ struct StoryDetail: View {
             detailAnchoredList("What this could mean", detailStrings(research["implications"]), kind: "ResearchParagraph", prefix: "\(headlineID)-implications")
             detailAnchoredList("Still open", gaps, kind: "ResearchParagraph", prefix: "\(headlineID)-uncertainties")
         }.frame(maxWidth: .infinity, alignment: .leading)
-            .padding(20).background(detailCard).clipShape(RoundedRectangle(cornerRadius: 13))
-            .overlay(RoundedRectangle(cornerRadius: 13).stroke(detailBorder, lineWidth: 1))
+            .padding(20).background(LinearGradient(colors: [theme.detailStart, theme.detailEnd],
+                                                   startPoint: .bottomLeading, endPoint: .topTrailing))
+            .clipShape(RoundedRectangle(cornerRadius: 13))
+            .overlay(RoundedRectangle(cornerRadius: 13).stroke(theme.detailBorder, lineWidth: 1))
             .contentAnchor("ResearchUpdate", id: headlineID, text: title)
     }
 
@@ -199,17 +204,17 @@ struct StoryDetail: View {
             return !existingURLs.contains(url)
         }
         return VStack(alignment: .leading, spacing: 16) {
-            Text("Reporting & sources").foregroundStyle(detailTextColor).font(.headline)
+            Text("Reporting & sources").foregroundStyle(Color.detailText).font(.headline)
             VStack(alignment: .leading, spacing: 16) {
                 detailFacts(facts, sourceList: sources)
                 detailList("What remains uncertain", detailStrings(snapshot["uncertainties"]))
                 detailSources(evidence)
                 if !additionalSources.isEmpty {
-                    Text("Follow-up research").foregroundStyle(detailTextColor).font(.subheadline.weight(.semibold))
+                    Text("Follow-up research").foregroundStyle(Color.detailText).font(.subheadline.weight(.semibold))
                     detailSources(additionalSources)
                 }
                 if !articles.isEmpty || !providers.isEmpty {
-                    Text("Original coverage").foregroundStyle(detailTextColor).font(.subheadline.weight(.semibold))
+                    Text("Original coverage").foregroundStyle(Color.detailText).font(.subheadline.weight(.semibold))
                     detailSources(articles)
                     detailSources(providers)
                 }
@@ -218,20 +223,16 @@ struct StoryDetail: View {
                 }
             }
         }
-        .tint(detailBlue)
+        .tint(theme.detailAccent)
         .padding(18)
-        .background(detailCard).clipShape(RoundedRectangle(cornerRadius: 13))
-        .overlay(RoundedRectangle(cornerRadius: 13).stroke(detailBorder, lineWidth: 1))
+        .background(LinearGradient(colors: [theme.detailStart, theme.detailEnd],
+                                   startPoint: .bottomLeading, endPoint: .topTrailing))
+        .clipShape(RoundedRectangle(cornerRadius: 13))
+        .overlay(RoundedRectangle(cornerRadius: 13).stroke(theme.detailBorder, lineWidth: 1))
         .contentAnchor("EvidencePanel", id: headlineID, expanded: true, text: "Reporting & sources")
     }
 }
 
-private let detailBlue = Color(hex: 0xA6BFFF)
-private let detailAccent = Color(hex: 0x4473FF)
-private let detailBorder = Color(hex: 0x334A70)
-private let detailCard = Color(hex: 0x161F30)
-private let detailMuted = Color(hex: 0xA5B3CC)
-private let detailTextColor = Color(hex: 0xE4EAFA)
 
 private func detailRecord(_ value: Any?) -> [String: Any] { value as? [String: Any] ?? [:] }
 private func detailRecords(_ value: Any?) -> [[String: Any]] { value as? [[String: Any]] ?? [] }
@@ -277,83 +278,86 @@ private func detailSafeURL(_ value: Any?) -> URL? {
           let host = parts.host, !host.isEmpty, parts.user == nil, parts.password == nil else { return nil }
     return parts.url
 }
-private func detailEyebrow(_ text: String, icon: String? = nil) -> some View {
-    HStack(spacing: 7) {
-        if let icon { Image(systemName: icon) }
-        Text(text).tracking(1.2)
-    }.font(.caption2.weight(.medium)).foregroundStyle(detailBlue)
-}
-private func detailParagraph(_ text: String) -> some View {
-    Text(text).font(.subheadline).foregroundStyle(detailMuted)
-        .lineSpacing(5).fixedSize(horizontal: false, vertical: true)
-}
-@ViewBuilder private func detailField(_ title: String, _ text: String) -> some View {
-    if !text.isEmpty {
-        VStack(alignment: .leading, spacing: 5) {
-            Text(title).font(.caption.weight(.semibold)).foregroundStyle(detailBlue)
-            detailParagraph(text)
+
+private extension StoryDetail {
+    func detailEyebrow(_ text: String, icon: String? = nil) -> some View {
+        HStack(spacing: 7) {
+            if let icon { Image(systemName: icon) }
+            Text(text).tracking(1.2)
+        }.font(.caption2.weight(.medium)).foregroundStyle(theme.detailAccent)
+    }
+    func detailParagraph(_ text: String) -> some View {
+        Text(text).font(.subheadline).foregroundStyle(Color.detailMuted)
+            .lineSpacing(5).fixedSize(horizontal: false, vertical: true)
+    }
+    @ViewBuilder func detailField(_ title: String, _ text: String) -> some View {
+        if !text.isEmpty {
+            VStack(alignment: .leading, spacing: 5) {
+                Text(title).font(.caption.weight(.semibold)).foregroundStyle(theme.detailAccent)
+                detailParagraph(text)
+            }
         }
     }
-}
-@ViewBuilder private func detailList(_ title: String, _ values: [String]) -> some View {
-    if !values.isEmpty {
-        VStack(alignment: .leading, spacing: 8) {
-            if !title.isEmpty { Text(title).font(.caption.weight(.semibold)).foregroundStyle(detailBlue) }
-            ForEach(Array(values.enumerated()), id: \.offset) { _, value in
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Text("•").foregroundStyle(detailBlue)
-                    detailParagraph(value)
+    @ViewBuilder func detailList(_ title: String, _ values: [String]) -> some View {
+        if !values.isEmpty {
+            VStack(alignment: .leading, spacing: 8) {
+                if !title.isEmpty { Text(title).font(.caption.weight(.semibold)).foregroundStyle(theme.detailAccent) }
+                ForEach(Array(values.enumerated()), id: \.offset) { _, value in
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Text("•").foregroundStyle(theme.detailAccent)
+                        detailParagraph(value)
+                    }
                 }
             }
         }
     }
-}
-@ViewBuilder private func detailAnchoredList(_ title: String, _ values: [String], kind: String, prefix: String) -> some View {
-    if !values.isEmpty {
-        VStack(alignment: .leading, spacing: 8) {
-            if !title.isEmpty { Text(title).font(.caption.weight(.semibold)).foregroundStyle(detailBlue) }
-            ForEach(Array(values.enumerated()), id: \.offset) { index, value in
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Text("•").foregroundStyle(detailBlue)
-                    detailParagraph(value)
+    @ViewBuilder func detailAnchoredList(_ title: String, _ values: [String], kind: String, prefix: String) -> some View {
+        if !values.isEmpty {
+            VStack(alignment: .leading, spacing: 8) {
+                if !title.isEmpty { Text(title).font(.caption.weight(.semibold)).foregroundStyle(theme.detailAccent) }
+                ForEach(Array(values.enumerated()), id: \.offset) { index, value in
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Text("•").foregroundStyle(theme.detailAccent)
+                        detailParagraph(value)
+                    }
+                    .contentAnchor(kind, id: "\(prefix)-\(index)", text: value)
                 }
-                .contentAnchor(kind, id: "\(prefix)-\(index)", text: value)
             }
         }
     }
-}
-@ViewBuilder private func detailFacts(_ facts: [[String: Any]], sourceList: [[String: Any]]) -> some View {
-    ForEach(Array(facts.enumerated()), id: \.offset) { _, fact in
-        VStack(alignment: .leading, spacing: 6) {
-            detailParagraph(detailText(fact["text"]))
-            let ids = detailStrings(fact["sourceIds"])
-            detailSources(sourceList.filter { ids.contains(detailText($0["id"])) })
-        }
-    }
-}
-@ViewBuilder private func detailSources(_ sources: [[String: Any]]) -> some View {
-    ForEach(Array(sources.enumerated()), id: \.offset) { _, source in
-        if let url = detailSafeURL(source["url"]) {
-            let credit = url.host == "fairgazette.com" && url.path.hasPrefix("/s/")
-            let label = credit ? "Via FairGazette" : detailNonempty(source["domain"]) ?? url.host ?? "Source"
-            Link(destination: url) {
-                HStack(alignment: .firstTextBaseline, spacing: 5) {
-                    Text(label)
-                    Image(systemName: "arrow.up.right").font(.caption2)
-                }.font(.caption.weight(.medium)).foregroundStyle(detailBlue)
+    @ViewBuilder func detailFacts(_ facts: [[String: Any]], sourceList: [[String: Any]]) -> some View {
+        ForEach(Array(facts.enumerated()), id: \.offset) { _, fact in
+            VStack(alignment: .leading, spacing: 6) {
+                detailParagraph(detailText(fact["text"]))
+                let ids = detailStrings(fact["sourceIds"])
+                detailSources(sourceList.filter { ids.contains(detailText($0["id"])) })
             }
-            .accessibilityLabel(credit ? label : detailNonempty(source["title"]) ?? url.host ?? "Source")
-            .contentAnchor("source", id: detailText(source["id"]), text: detailNonempty(source["domain"]) ?? url.host ?? "Source")
         }
     }
-}
-private func detailNote(_ title: String, _ message: String) -> some View {
-    HStack(alignment: .top, spacing: 13) {
-        RoundedRectangle(cornerRadius: 1).fill(detailAccent).frame(width: 3)
-        VStack(alignment: .leading, spacing: 8) {
-            Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(detailBlue)
-            detailParagraph(message)
-        }.frame(maxWidth: .infinity, alignment: .leading)
-    }.fixedSize(horizontal: false, vertical: true).padding(.vertical, 14).padding(.trailing, 14)
-        .background(detailCard).clipShape(RoundedRectangle(cornerRadius: 10))
+    @ViewBuilder func detailSources(_ sources: [[String: Any]]) -> some View {
+        ForEach(Array(sources.enumerated()), id: \.offset) { _, source in
+            if let url = detailSafeURL(source["url"]) {
+                let credit = url.host == "fairgazette.com" && url.path.hasPrefix("/s/")
+                let label = credit ? "Via FairGazette" : detailNonempty(source["domain"]) ?? url.host ?? "Source"
+                Link(destination: url) {
+                    HStack(alignment: .firstTextBaseline, spacing: 5) {
+                        Text(label)
+                        Image(systemName: "arrow.up.right").font(.caption2)
+                    }.font(.caption.weight(.medium)).foregroundStyle(theme.detailAccent)
+                }
+                .accessibilityLabel(credit ? label : detailNonempty(source["title"]) ?? url.host ?? "Source")
+                .contentAnchor("source", id: detailText(source["id"]), text: detailNonempty(source["domain"]) ?? url.host ?? "Source")
+            }
+        }
+    }
+    func detailNote(_ title: String, _ message: String) -> some View {
+        HStack(alignment: .top, spacing: 13) {
+            RoundedRectangle(cornerRadius: 1).fill(theme.wave).frame(width: 3)
+            VStack(alignment: .leading, spacing: 8) {
+                Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(theme.detailAccent)
+                detailParagraph(message)
+            }.frame(maxWidth: .infinity, alignment: .leading)
+        }.fixedSize(horizontal: false, vertical: true).padding(.vertical, 14).padding(.trailing, 14)
+            .background(Color.newsCard).clipShape(RoundedRectangle(cornerRadius: 10))
+    }
 }

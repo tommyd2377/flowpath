@@ -4,7 +4,7 @@ import { createSessionService } from '@/lib/session-server';
 import { createRealtimeControl } from '@/lib/realtime-control';
 import { explorationService } from '@/lib/exploration-server';
 import { getGenerationCacheRepository } from '@/lib/atlas/server/generation-cache';
-import { claimHostedSession, HOSTED_CONNECTION_MS, serveHostedSession } from '@/lib/hosted-session';
+import { claimHostedSession, HOSTED_CONNECTION_MS, MAX_HOSTED_CONNECTION_MS, serveHostedSession } from '@/lib/hosted-session';
 import { HOSTED_SESSION_SECONDS } from '@/lib/session-config';
 import { localRequest } from '@/lib/local-request';
 
@@ -17,11 +17,12 @@ export async function GET(request: Request) {
   if (request.headers.get('upgrade')?.toLowerCase() !== 'websocket') return new Response(null, { status: 426 });
   if (!readNewsGuest(request)) return new Response(null, { status: 403 });
   const deadline = getDeadline()?.getTime();
-  const lifetimeMs = Math.min(HOSTED_CONNECTION_MS, deadline ? deadline - Date.now() - 15_000 : HOSTED_CONNECTION_MS);
-  if (lifetimeMs < 60_000) return new Response(null, { status: 503 });
+  // Budget against the actual function deadline, including time spent upgrading.
+  const remaining = () => deadline ? Math.min(MAX_HOSTED_CONNECTION_MS, deadline - Date.now() - 15_000) : HOSTED_CONNECTION_MS;
+  if (remaining() < 60_000) return new Response(null, { status: 503 });
   return experimental_upgradeWebSocket(socket => serveHostedSession(socket, {
-    origin: request.headers.get('origin')!, lifetimeMs,
-    claim: (installationId, sessionId) => claimHostedSession(getGenerationCacheRepository(), installationId, sessionId),
+    origin: request.headers.get('origin')!, lifetimeMs: remaining(),
+    claim: (installationId, sessionId, canExtend) => claimHostedSession(getGenerationCacheRepository(), installationId, sessionId, Date.now(), canExtend),
     service: createSessionService({
       hostedConnection: true,
       durationMs: HOSTED_SESSION_SECONDS * 1000,

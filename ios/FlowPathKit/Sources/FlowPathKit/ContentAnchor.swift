@@ -59,7 +59,7 @@ private struct ContentAnchorModifier: ViewModifier {
             .overlay {
                 if highlight == identifier {
                     RoundedRectangle(cornerRadius: 12)
-                        .stroke(Color(red: 0.45, green: 0.64, blue: 1), lineWidth: 2)
+                        .stroke(.tint, lineWidth: 2)
                         .allowsHitTesting(false)
                         .accessibilityHidden(true)
                 }

@@ -66,6 +66,10 @@ public final class VoiceConnection {
     public var onEnded: ((String?) -> Void)?
     public var onEndReason: ((String) -> Void)?
     public var onSessionWarning: (() -> Void)?
+    public enum TimeNotice { case warning, offer, requesting, added, declined }
+    public var onTimeNotice: ((TimeNotice) -> Void)?
+    public enum ExtensionResult { case added, declined, timedOut, failed, interrupted }
+    public var onExtensionResult: ((ExtensionResult) -> Void)?
 
     @MainActor private final class Call {
         let socket: VoiceSocket
@@ -82,6 +86,9 @@ public final class VoiceConnection {
         var audioPending = false
         var expiry: Task<Void, Never>?
         var warning: Task<Void, Never>?
+        var canExtend = false
+        var extensionPending = false
+        var deadline: TimeInterval = 0
         init(socket: VoiceSocket, captions: Bool) {
             self.socket = socket
             self.captionEnabled = captions
@@ -106,10 +113,23 @@ public final class VoiceConnection {
 
     public init(configuration: Configuration) { self.configuration = configuration }
 
-    static func warningDelay(remainingMs: Double?, fallbackSeconds: UInt64, elapsedSeconds: Double) -> Double {
+    static func remainingSeconds(remainingMs: Double?, fallbackSeconds: UInt64) -> Double {
         let fallback = Double(fallbackSeconds) * 1000
         let remaining = remainingMs.map { $0.isFinite && $0 > 0 ? min($0, fallback) : fallback } ?? fallback
-        return max(0, remaining / 1000 - elapsedSeconds - 30)
+        return remaining / 1000
+    }
+
+    static func warningDelay(deadline: TimeInterval, now: TimeInterval) -> TimeInterval {
+        max(0, deadline - now - 30)
+    }
+
+    static func extensionDeadline(response: VoiceSocket.Response, deadline: TimeInterval, now: TimeInterval) -> TimeInterval? {
+        struct Reply: Decodable { let ok: Bool, extended: Bool, remainingMs: Int }
+        guard now >= deadline - 30, now < deadline, response.status == 200,
+              let reply = try? JSONDecoder().decode(Reply.self, from: Data(response.body.utf8)),
+              reply.ok, reply.extended, (300_001...330_000).contains(reply.remainingMs) else { return nil }
+        // A delayed reply cannot give the call extra time beyond the original five plus five.
+        return min(deadline + 300, now + Double(reply.remainingMs) / 1000)
     }
 
     static func serverEndReason(_ value: String?) -> String {
@@ -189,6 +209,10 @@ public final class VoiceConnection {
                 }
                 let remaining = (config["remainingMs"] as? NSNumber)?.doubleValue
                 let receivedAt = ProcessInfo.processInfo.systemUptime
+                let deadline = receivedAt + Self.remainingSeconds(remainingMs: remaining, fallbackSeconds: self.configuration.durationSeconds)
+                current.canExtend = config["canExtend"] as? Bool == true && self.configuration.durationSeconds == 300
+                    && next.newsMode == "single_card"
+                    && next.briefing?["mode"] as? String != "interview"
                 try Task.checkCancellation()
                 let offer = try await current.media.makeOffer()
                 try Task.checkCancellation()
@@ -211,20 +235,7 @@ public final class VoiceConnection {
                 self.connecting = false
                 self.active = true
                 self.onState?(false, true)
-                current.warning = Task { [weak self, weak current] in
-                    guard let self else { return }
-                    let seconds = Self.warningDelay(remainingMs: remaining, fallbackSeconds: self.configuration.durationSeconds,
-                                                    elapsedSeconds: ProcessInfo.processInfo.systemUptime - receivedAt)
-                    try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
-                    guard !Task.isCancelled, let current, self.call === current else { return }
-                    self.onSessionWarning?()
-                }
-                current.expiry = Task { [weak self, weak current] in
-                    guard let self else { return }
-                    try? await Task.sleep(nanoseconds: self.configuration.durationSeconds * 1_000_000_000)
-                    guard !Task.isCancelled, let current, self.call === current else { return }
-                    self.finish(current, message: "This session has ended. Tap the waveform to begin again.", reason: "local_limit")
-                }
+                self.armLimit(current, deadline: deadline)
                 if current.captionEnabled != current.captionSent { self.sendCaptions(call: current) }
             } catch is CancellationError {
                 // The stop path owns cleanup.
@@ -245,6 +256,77 @@ public final class VoiceConnection {
             return
         }
         if let current = call { finish(current, message: nil, reason: reason) }
+    }
+
+    private func armLimit(_ current: Call, deadline: TimeInterval) {
+        current.deadline = deadline
+        current.expiry?.cancel()
+        current.warning?.cancel()
+        current.warning = Task { [weak self, weak current] in
+            let delay = Self.warningDelay(deadline: deadline, now: ProcessInfo.processInfo.systemUptime)
+            try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+            guard !Task.isCancelled, let self, let current, self.call === current,
+                  ProcessInfo.processInfo.systemUptime < deadline else { return }
+            self.onSessionWarning?()
+            self.onTimeNotice?(current.canExtend ? .offer : .warning)
+        }
+        current.expiry = Task { [weak self, weak current] in
+            let delay = max(0, deadline - ProcessInfo.processInfo.systemUptime)
+            try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+            guard !Task.isCancelled, let self, let current, self.call === current else { return }
+            self.finish(current, message: "This session has ended. Tap the waveform to begin again.", reason: "local_limit")
+        }
+    }
+
+    #if DEBUG
+    // Exercise the real timers and stop path with an in-memory socket and no microphone.
+    func attachTestCall(socket: VoiceSocket, remaining: TimeInterval) {
+        let current = Call(socket: socket, captions: false)
+        current.started = true
+        current.requested = true
+        current.canExtend = true
+        call = current
+        active = true
+        socket.onChunk = { [weak self, weak current] chunk in
+            guard let self, let current, self.call === current else { return }
+            self.consume(chunk, call: current)
+        }
+        armLimit(current, deadline: ProcessInfo.processInfo.systemUptime + remaining)
+    }
+    #endif
+
+    public func extendSession() {
+        let now = ProcessInfo.processInfo.systemUptime
+        guard let current = call, active, current.canExtend,
+              now >= current.deadline - 30, now < current.deadline else { return }
+        current.canExtend = false
+        current.extensionPending = true
+        onTimeNotice?(.requesting)
+        Task { [weak self, weak current] in
+            guard let self, let current, self.call === current, self.active else { return }
+            let response: VoiceSocket.Response
+            do {
+                response = try await current.socket.request("EXTEND")
+            } catch {
+                guard self.call === current, self.active else { return }
+                current.extensionPending = false
+                if case VoiceSocketError.timeout = error { self.onExtensionResult?(.timedOut) }
+                else { self.onExtensionResult?(.failed) }
+                self.onTimeNotice?(.declined)
+                return
+            }
+            guard self.call === current, self.active else { return }
+            current.extensionPending = false
+            guard let deadline = Self.extensionDeadline(response: response, deadline: current.deadline,
+                                                                      now: ProcessInfo.processInfo.systemUptime) else {
+                self.onExtensionResult?(.declined)
+                self.onTimeNotice?(.declined)
+                return
+            }
+            self.armLimit(current, deadline: deadline)
+            self.onExtensionResult?(.added)
+            self.onTimeNotice?(.added)
+        }
     }
 
     public func setCaptions(_ enabled: Bool) {
@@ -360,6 +442,10 @@ public final class VoiceConnection {
 
     private func finish(_ current: Call, message: String?, reason: String = "transport") {
         guard call === current else { return }
+        if current.extensionPending {
+            current.extensionPending = false
+            onExtensionResult?(.interrupted)
+        }
         call = nil
         current.socket.prepareForHangup()
         startup?.cancel()

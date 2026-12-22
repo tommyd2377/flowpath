@@ -7,7 +7,7 @@ import UniformTypeIdentifiers
 guard CommandLine.arguments.count == 3 else { fatalError("Provide capture and output directories") }
 let input = URL(fileURLWithPath: CommandLine.arguments[1])
 let review = URL(fileURLWithPath: CommandLine.arguments[2])
-let output = review.appendingPathComponent("screenshots/Build-15")
+let output = review.appendingPathComponent("screenshots/Build-20")
 let space = CGColorSpace(name: CGColorSpace.sRGB)!
 let canvas = CGRect(x: 0, y: 0, width: 1320, height: 2868)
 let mid = canvas.midX
@@ -43,7 +43,7 @@ let scenes = [
     Scene("02-story", "Find out why", "it matters.", 84..<551, 92..<620),
     Scene("03-answer", "“What happens", "next?”", 84..<526, 92..<592),
     Scene("04-sources", "Check the", "sources.", 84..<562, 92..<611),
-    Scene("05-voices", "Choose from", "seven voices.", 49..<590, 54..<646)
+    Scene("05-voices", "Choose from", "seven voices.", 60..<696, 66..<709)
 ]
 
 func gradient(_ c: CGContext, _ colors: [NSColor], _ start: CGPoint, _ end: CGPoint) {
@@ -108,15 +108,15 @@ func render(_ scene: Scene, index: Int, width: Int, height: Int) throws {
     NSGraphicsContext.saveGraphicsState()
     NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: true)
     defer { NSGraphicsContext.restoreGraphicsState() }
-    let dark = index.isMultiple(of: 2)
+    let dark = !index.isMultiple(of: 2)
     if index == 0 {
         // Preserve the welcome screen and its exact wave position. Only the
         // unused lower area carries the first caption.
         place(image, in: canvas, radius: 0, context: ctx)
-        gradient(ctx, [color(0x10141d, 0), color(0x10224a), color(0x1b419b)],
+        gradient(ctx, [color(0xF6F8FC, 0), color(0xDCEBFF), color(0x96BFFF)],
                  CGPoint(x: 0, y: 1760), CGPoint(x: 0, y: 2900))
-        ribbon(ctx, light: false, y: 2645, phase: 0.13, height: 221)
-        headline(scene, centerY: 2150, dark: true)
+        ribbon(ctx, light: true, y: 2645, phase: 0.13, height: 221)
+        headline(scene, centerY: 2150, dark: false)
     } else {
         let bg = dark ? [0x080f20, 0x132754, 0x235ed0] : [0xf6fbff, 0xcce5ff, 0x87adfb]
         gradient(ctx, bg.map { color($0) }, CGPoint(x: 60, y: 100), CGPoint(x: 1250, y: 2910))

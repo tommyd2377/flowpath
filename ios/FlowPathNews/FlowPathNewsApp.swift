@@ -2,6 +2,8 @@ import SwiftUI
 import UIKit
 import FlowPathKit
 
+let newsPageDuration: Double = 0.34
+
 @main
 struct FlowPathNewsApp: App {
     private let preferences: UserDefaults = {
@@ -19,15 +21,9 @@ struct FlowPathNewsApp: App {
 
     var body: some Scene {
         WindowGroup {
-            NewsHome().defaultAppStorage(preferences).preferredColorScheme(.dark).tint(.newsBlue)
+            NewsHome().defaultAppStorage(preferences)
         }
     }
-}
-
-extension Color {
-    static let newsBlue = Color(hex: 0x9CB9FF)
-    static let ink = Color(hex: 0x10141D)
-    static let mutedNews = Color(hex: 0xA2AFC5)
 }
 
 private let voices: [FlowVoice] = [
@@ -54,13 +50,15 @@ private struct NewsHome: View {
     #if DEBUG || FLOWPATH_DIAGNOSTICS
     @ObservedObject private var diagnostics = SessionDiagnostics.shared
     #endif
+    @AppStorage("newsDarkMode") private var darkMode = false
+    @AppStorage("newsAccent") private var theme = NewsTheme.blue
     @AppStorage("preferredVoice") private var selected = "marin"
     @AppStorage("liveCaptions") private var captions = false
     @AppStorage("allowResearch") private var researchConsent = false
     @AppStorage("allowVoice") private var voiceConsent = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @StateObject private var preferences = BriefingPreferences(offline: Self.isOffline)
-    @AppStorage("briefingOffered") private var offered = false
+    @State private var skippedInterview = false
     @State private var revealed = false
     @State private var retake = false
     @State private var launchInterview = false
@@ -88,7 +86,7 @@ private struct NewsHome: View {
     private var compact: Bool { detail || typeSize.isAccessibilitySize }
     private var ready: Bool { !model.stories.isEmpty && !model.loading && !model.busy }
 
-    private var interviewing: Bool { !revealed && (retake || (!offered && preferences.profile == nil)) }
+    private var interviewing: Bool { !revealed && (retake || (!skippedInterview && preferences.profile == nil)) }
 
     @ScaledMetric(relativeTo: .title2) private var titleHeight: CGFloat = 35
     @ScaledMetric(relativeTo: .subheadline) private var interviewHeight: CGFloat = 40
@@ -119,10 +117,36 @@ private struct NewsHome: View {
                 if !talking && !interviewing {
                     IssueReminder(log: voice.issues) { sheet = .report }
                 }
-                if voice.sessionWarning && voice.active {
-                    Text("Less than 30 seconds left in this voice session.")
-                        .font(.footnote).foregroundStyle(Color.mutedNews)
-                        .padding(.bottom, 8).accessibilityIdentifier("voice-warning")
+                if let notice = voice.timeNotice, voice.active {
+                    VStack(spacing: 2) {
+                        switch notice {
+                        case .added:
+                            Text("5 minutes added")
+                                .task {
+                                    try? await Task.sleep(for: .seconds(3))
+                                    if !Task.isCancelled { voice.dismissAddedTime() }
+                                }
+                        case .requesting:
+                            ProgressView("Adding time…")
+                        case .declined:
+                            Text("Couldn’t add time. This call will end as scheduled.")
+                        case .offer, .warning:
+                            Text("Less than 30 seconds left in this voice session.")
+                                .accessibilityIdentifier("voice-warning")
+                            if notice == .offer {
+                                Button("Add 5 minutes") {
+                                    #if DEBUG
+                                    if model.offline { voice.simulateTimeNotice(.added); return }
+                                    #endif
+                                    voice.addFiveMinutes()
+                                }
+                                    .font(.subheadline.weight(.medium)).foregroundStyle(theme.accent)
+                                    .frame(minHeight: 44).accessibilityIdentifier("extend-session")
+                            }
+                        }
+                    }
+                    .font(.footnote).foregroundStyle(Color.mutedNews).multilineTextAlignment(.center)
+                    .padding(.horizontal, 18).padding(.bottom, 8)
                 } else if voice.canContinue && !talking && !interviewing {
                     HStack {
                         if let notice = voice.endNotice {
@@ -132,14 +156,14 @@ private struct NewsHome: View {
                             voice.discardContinuation()
                             toggleVoice()
                         }
-                        .font(.subheadline.weight(.medium)).foregroundStyle(Color.newsBlue)
+                        .font(.subheadline.weight(.medium)).foregroundStyle(theme.accent)
                         .frame(minHeight: 44).disabled(!ready).accessibilityIdentifier("start-fresh")
                     }.padding(.horizontal, 18)
                 }
                 if let progress = voice.searchProgress ?? model.storyProgress {
                     HStack(spacing: 8) {
-                        ProgressView().controlSize(.small).tint(Color.newsBlue)
-                        Text(progress).font(.subheadline).foregroundStyle(Color.newsBlue)
+                        ProgressView().controlSize(.small).tint(theme.accent)
+                        Text(progress).font(.subheadline).foregroundStyle(theme.accent)
                     }
                     .padding(.horizontal, 18).padding(.bottom, 12)
                     .accessibilityElement(children: .combine)
@@ -160,6 +184,8 @@ private struct NewsHome: View {
                     .padding(.horizontal, 18).padding(.bottom, 6)
                 }
             }
+            .background(Color.ink)
+            .zIndex(1)
             if !revealed {
                 welcomeActions
                 Spacer(minLength: 4)
@@ -169,6 +195,7 @@ private struct NewsHome: View {
                         .delay(reduceMotion ? 0 : 0.46)))
             }
         }
+        .animation(reduceMotion ? nil : .smooth(duration: newsPageDuration), value: detail)
         .background(Color.ink.ignoresSafeArea())
     }
 
@@ -228,13 +255,13 @@ private struct NewsHome: View {
                     Button("Set up manually") { sheet = .settings }.frame(minHeight: 44)
                         .accessibilityIdentifier("briefing-settings")
                 }
-                Button(retake ? "Cancel" : "Skip for now") { offered = true; retake = false }
+                Button(retake ? "Cancel" : "Skip for now") { skippedInterview = true; retake = false }
                     .frame(minHeight: 44).accessibilityIdentifier("briefing-skip")
             }
         } else {
             if interviewSaved {
                 Label("Briefing saved on this iPhone", systemImage: "checkmark.circle.fill")
-                    .font(.subheadline).foregroundStyle(Color.newsBlue)
+                    .font(.subheadline).foregroundStyle(theme.accent)
                     .accessibilityIdentifier("briefing-saved")
             }
             if ready {
@@ -266,7 +293,7 @@ private struct NewsHome: View {
 
     private func applyPreferences() {
         voice.discardContinuation()
-        offered = preferences.profile != nil
+        skippedInterview = false
         retake = false
         model.personalize(preferences.profile)
     }
@@ -280,6 +307,9 @@ private struct NewsHome: View {
 
     var body: some View {
         GeometryReader { geometry in surface(in: geometry) }
+        .preferredColorScheme(darkMode ? .dark : .light)
+        .environment(\.newsTheme, theme)
+        .tint(theme.accent)
         .sheet(item: $sheet, onDismiss: {
             if launchInterview {
                 voice.discardContinuation()
@@ -291,27 +321,35 @@ private struct NewsHome: View {
                 toggleVoice()
             }
         }) { destination in
-            switch destination {
-            case .voices:
-                VoicePicker(voices: voices, selected: $selected, captions: $captions, accent: .newsBlue)
-            case .about:
-                AboutView(research: $researchConsent, microphone: $voiceConsent,
-                          supportReference: String(model.installationID.suffix(12)), issues: voice.issues) {
-                    sheet = .settings
-                }
-            case .report:
-                NavigationStack {
-                    IssueReportView(log: voice.issues, reviewMark: true)
-                        .toolbar {
-                            ToolbarItem(placement: .confirmationAction) {
-                                Button("Done") { sheet = nil }
+            Group {
+                switch destination {
+                case .voices:
+                    VoicePicker(voices: voices, selected: $selected, captions: $captions, accent: theme.accent, title: "Voice and color") {
+                        NewsColorPicker(selection: $theme)
+                    }
+                case .about:
+                    AboutView(research: $researchConsent, microphone: $voiceConsent, darkMode: $darkMode,
+                              supportReference: String(model.installationID.suffix(12)), issues: voice.issues) {
+                        sheet = .settings
+                    }
+                case .report:
+                    NavigationStack {
+                        IssueReportView(log: voice.issues, reviewMark: true)
+                            .toolbar {
+                                ToolbarItem(placement: .confirmationAction) {
+                                    Button("Close") { sheet = nil }
+                                        .accessibilityIdentifier("issue-review-close")
+                                }
                             }
-                        }
+                    }
+                case .settings:
+                    BriefingSettings(preferences: preferences, onInterview: { launchInterview = true },
+                                     onSaved: { interviewSaved = false; applyPreferences() })
                 }
-            case .settings:
-                BriefingSettings(preferences: preferences, onInterview: { launchInterview = true },
-                                 onSaved: { interviewSaved = false; applyPreferences() })
             }
+            .preferredColorScheme(darkMode ? .dark : .light)
+            .environment(\.newsTheme, theme)
+            .tint(theme.accent)
         }
         .alert("Explore this story with AI?", isPresented: Binding(
             get: { pendingStory != nil }, set: { if !$0 { pendingStory = nil } }
@@ -340,7 +378,7 @@ private struct NewsHome: View {
             #if FLOWPATH_DIAGNOSTICS
             // A local maintenance launch skips networking and leaves all other settings intact.
             if ProcessInfo.processInfo.environment["FLOWPATH_RESET_BRIEFING"] == "1" {
-                if preferences.reset() { offered = false }
+                if preferences.reset() { skippedInterview = false }
                 return
             }
             #endif
@@ -404,11 +442,18 @@ private struct NewsHome: View {
 
     private var toolbar: some View {
         HStack(spacing: 10) {
-            Image("Logo").resizable().frame(width: 34, height: 34).accessibilityHidden(true)
+            Image("Logo").resizable().frame(width: 34, height: 34)
+                .overlay {
+                    if theme != .blue {
+                        RoundedRectangle(cornerRadius: 7.65).fill(theme.wave).blendMode(.hue)
+                    }
+                }
+                .compositingGroup()
+                .accessibilityHidden(true)
             if !typeSize.isAccessibilitySize {
                 HStack(spacing: 4) {
                     Text("FlowPath").fontWeight(.semibold)
-                    Text("News").foregroundStyle(Color.newsBlue)
+                    Text("News").foregroundStyle(theme.accent)
                 }
                 .font(.headline).lineLimit(1).minimumScaleFactor(0.72)
                 .accessibilityElement(children: .combine)
@@ -418,7 +463,7 @@ private struct NewsHome: View {
                 if !interviewing {
                     #if DEBUG || FLOWPATH_DIAGNOSTICS
                     if diagnostics.enabled {
-                        Button { diagnostics.markIssue() } label: {
+                        Button { voice.issues.mark(); diagnostics.markIssue() } label: {
                             Label(diagnostics.capturing ? "Marked" : "Mark issue",
                                   systemImage: diagnostics.capturing ? "checkmark.circle.fill" : "flag")
                                 .font(.caption.weight(.semibold)).lineLimit(1)
@@ -447,10 +492,10 @@ private struct NewsHome: View {
                     }
                     .font(.subheadline.weight(.medium))
                     .padding(.horizontal, 13).padding(.vertical, 8)
-                    .background(Color.newsBlue.opacity(0.11), in: Capsule())
+                    .background(theme.accent.opacity(0.11), in: Capsule())
                     .frame(minHeight: 44)
                 }
-                .accessibilityLabel("Choose a voice").accessibilityValue(selected.capitalized)
+                .accessibilityLabel("Choose a voice and app color").accessibilityValue(selected.capitalized)
                 .accessibilityIdentifier("voice-picker")
                 Button { sheet = .about } label: {
                     Image(systemName: "info.circle").font(.title3).frame(width: 44, height: 44)
@@ -465,31 +510,27 @@ private struct NewsHome: View {
     private var conversationControl: some View {
         Button(action: toggleVoice) {
             VStack(spacing: 4) {
-                VoiceWaveform(levels: voice.levels, active: voice.active, connecting: voice.connecting)
+                VoiceWaveform(levels: voice.levels, active: voice.active, connecting: voice.connecting,
+                              color: theme.wave, peak: theme.wavePeak)
                     .frame(height: waveHeight)
                     .padding(.horizontal, 12)
                 if talking {
                     Label(voice.connecting ? "Cancel connection" : interviewing ? "Cancel interview" : "End conversation", systemImage: "stop.circle.fill")
-                        .font(.subheadline.weight(.semibold)).foregroundStyle(Color(hex: 0xFF979B))
+                        .font(.subheadline.weight(.semibold)).foregroundStyle(Color.newsStop)
                     if captions && !voice.caption.isEmpty {
                         Text(voice.caption).font(.callout).lineLimit(3).multilineTextAlignment(.center)
                             .padding(.horizontal, 20)
                     }
                 } else if interviewing {
-                    Text("Tap to start your interview").font(.subheadline.weight(.semibold)).foregroundStyle(Color.newsBlue)
+                    Text("Tap to start your interview").font(.subheadline.weight(.semibold)).foregroundStyle(theme.accent)
                 } else if model.loading || (!started && model.stories.isEmpty) {
                     HStack {
                         ProgressView().controlSize(.small)
                         Text(slow ? "Gathering news briefing…" : "Loading stories…")
-                    }.foregroundStyle(Color.newsBlue)
+                    }.foregroundStyle(theme.accent)
                 } else if ready {
                     Text(voice.canContinue ? "Continue conversation" : !revealed ? "Tap the waveform to begin" : detail ? "Tap to talk about this story" : "Tap the waveform to talk")
-                        .font(.subheadline.weight(.semibold)).foregroundStyle(Color.newsBlue)
-                    if !compact && !revealed {
-                        Text("Ask about any headline. You can interrupt at any time.")
-                            .font(.footnote).foregroundStyle(Color.mutedNews)
-                            .multilineTextAlignment(.center).padding(.horizontal, 18)
-                    }
+                        .font(.subheadline.weight(.semibold)).foregroundStyle(theme.accent)
                 } else if model.busy && model.storyProgress == nil {
                     Text("Gathering context…").font(.subheadline).foregroundStyle(Color.mutedNews)
                 }
@@ -559,7 +600,11 @@ private struct NewsHome: View {
             ])
         }
         #endif
-        voice.screen(report)
+        // The support timeline can identify a jump without storing article titles or IDs.
+        let number = model.storyID.flatMap { id in
+            model.stories.firstIndex { $0["id"] as? String == id }.map { $0 + 1 }
+        }
+        voice.screen(report, openStoryNumber: number)
     }
 
     private func toggleVoice() {
@@ -567,9 +612,16 @@ private struct NewsHome: View {
         if model.offline && ProcessInfo.processInfo.arguments.contains("-simulateVoice") {
             if !talking && !interviewing { reveal() }
             voice.active.toggle()
+            if ProcessInfo.processInfo.arguments.contains("-simulateTimeWarning") {
+                voice.simulateTimeNotice(voice.active && !interviewing ? .offer : nil)
+            }
             if voice.active {
                 voice.issues.begin(interview: interviewing, story: detail)
                 voice.issues.record(.connected)
+                if ProcessInfo.processInfo.arguments.contains("-simulateReportSpeech") {
+                    voice.issues.recordSpeech(role: "user", delta: "Go back")
+                    voice.issues.recordSpeech(role: "assistant", delta: "Here is the story.")
+                }
             } else {
                 voice.issues.end("user")
                 voice.dismissNarration(); model.voiceEnded(); diagnostics.endSession()

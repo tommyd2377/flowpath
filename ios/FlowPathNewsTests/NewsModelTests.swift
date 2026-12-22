@@ -1,5 +1,6 @@
 import AVFoundation
 import XCTest
+import SwiftUI
 @testable import FlowPathNews
 @testable import FlowPathKit
 
@@ -93,12 +94,40 @@ final class StoryNarrationTests: XCTestCase {
     }
 
     @MainActor
+    func testNewsColorsRoundTripAndKeepReadableAccents() throws {
+        XCTAssertEqual(NewsTheme.presets.count, 12)
+        XCTAssertEqual(NewsTheme(rawValue: "blue"), .blue)
+        XCTAssertNil(NewsTheme(rawValue: "#00ff"))
+        XCTAssertNil(NewsTheme(rawValue: "#zzzzzz"))
+        let custom = try ["#000000", "#FFFFFF", "#FFFF00", "#C121EC", "#008899"].map {
+            try XCTUnwrap(NewsTheme(rawValue: $0))
+        }
+        XCTAssertEqual(NewsTheme(color: Color(hex: 0xC121EC)), custom[3])
+        for theme in NewsTheme.presets + custom {
+            XCTAssertEqual(NewsTheme(rawValue: theme.rawValue), theme)
+            for style in [UIUserInterfaceStyle.light, .dark] {
+                let color = UIColor(theme.accent).resolvedColor(with: UITraitCollection(userInterfaceStyle: style))
+                var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+                XCTAssertTrue(color.getRed(&r, green: &g, blue: &b, alpha: &a))
+                func linear(_ v: CGFloat) -> CGFloat { v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4) }
+                let l = 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b)
+                let contrast = style == .light ? 1.05 / (l + 0.05) : (l + 0.05) / 0.065
+                XCTAssertGreaterThanOrEqual(contrast, 4.5, theme.rawValue)
+            }
+        }
+    }
+
+    @MainActor
     func testOnlyActiveWebResearchHasSearchProgress() {
         XCTAssertEqual(NewsVoice.progress(for: ["busy": true, "stage": "searching"]), "Searching the web…")
         XCTAssertEqual(NewsVoice.progress(for: ["busy": true, "message": "Searching the web…"]), "Searching the web…")
         XCTAssertEqual(NewsVoice.progress(for: ["busy": true, "stage": "summarizing"]), "Preparing your answer…")
         XCTAssertNil(NewsVoice.progress(for: ["busy": true, "message": "Exploring the story…"]))
         XCTAssertNil(NewsVoice.progress(for: ["busy": false, "stage": "searching"]))
+        XCTAssertEqual(NewsVoice.searchEvent(for: ["stage": "superseded"]), .searchReplaced)
+        XCTAssertEqual(NewsVoice.searchEvent(for: ["stage": "unavailable"]), .searchFailed)
+        XCTAssertNil(NewsVoice.progress(for: ["busy": true, "stage": "unavailable"]))
+        XCTAssertNil(NewsVoice.progress(for: ["busy": true, "stage": "superseded"]))
     }
 
     func testExplicitDismissalAndBrowsingRetireCuesEvenAcrossRepeatedDisplays() {
@@ -169,10 +198,33 @@ final class WaveformMotionTests: XCTestCase {
 @MainActor
 final class VoiceSocketTests: XCTestCase {
     func testWarningUsesServerDeadlineAndIncludesSetupTime() {
-        XCTAssertEqual(VoiceConnection.warningDelay(remainingMs: 270_000, fallbackSeconds: 300, elapsedSeconds: 12), 228)
-        XCTAssertEqual(VoiceConnection.warningDelay(remainingMs: 20_000, fallbackSeconds: 300, elapsedSeconds: 4), 0)
-        XCTAssertEqual(VoiceConnection.warningDelay(remainingMs: nil, fallbackSeconds: 300, elapsedSeconds: 5), 265)
-        XCTAssertEqual(VoiceConnection.warningDelay(remainingMs: .nan, fallbackSeconds: 300, elapsedSeconds: 5), 265)
+        func warning(_ ms: Double?, _ elapsed: Double) -> Double {
+            let deadline = 100 + VoiceConnection.remainingSeconds(remainingMs: ms, fallbackSeconds: 300)
+            return VoiceConnection.warningDelay(deadline: deadline, now: 100 + elapsed)
+        }
+        XCTAssertEqual(warning(270_000, 12), 228)
+        XCTAssertEqual(warning(20_000, 4), 0)
+        XCTAssertEqual(warning(nil, 5), 265)
+        XCTAssertEqual(warning(.nan, 5), 265)
+        XCTAssertEqual(warning(600_000, 5), 265)
+    }
+
+    func testOnlyTimelyConfirmedExtensionAddsAtMostFiveMinutes() {
+        let accepted = #"{"ok":true,"extended":true,"remainingMs":330000}"#
+        func result(_ body: String, at time: Double = 270, status: Int = 200) -> Double? {
+            VoiceConnection.extensionDeadline(response: .init(status: status, body: body), deadline: 300, now: time)
+        }
+        XCTAssertEqual(result(accepted), 600)
+        XCTAssertEqual(result(accepted, at: 278), 600)
+        XCTAssertEqual(VoiceConnection.warningDelay(deadline: 600, now: 278), 292)
+        XCTAssertNil(result(accepted, at: 269))
+        XCTAssertNil(result(accepted, at: 300))
+        XCTAssertNil(result(accepted, status: 409))
+        XCTAssertNil(result(#"{"ok":true,"extended":false,"remainingMs":320000}"#))
+        XCTAssertNil(result(#"{"ok":true,"extended":true,"remainingMs":330001}"#))
+        XCTAssertNil(result(#"{"ok":true,"extended":true,"remainingMs":500}"#))
+        XCTAssertNil(result(#"{"ok":1,"extended":true,"remainingMs":320000}"#))
+        XCTAssertNil(result("invalid"))
     }
 
     func testServerEndReasonAcceptsKnownReasonsAndRejectsUnknownValues() {
@@ -187,6 +239,10 @@ final class VoiceSocketTests: XCTestCase {
         private var streamID = ""
         var hangupStatus: Int? = 204
         var lastStart: [String: Any] = [:]
+        var operations: [String] = []
+        var ignoreExtension = false
+        var onExtend: (() -> Void)?
+        var onStop: (() -> Void)?
 
         func resume() {}
         func cancel(with closeCode: URLSessionWebSocketTask.CloseCode, reason: Data?) {
@@ -206,7 +262,19 @@ final class VoiceSocketTests: XCTestCase {
             guard case .string(let text) = message,
                   let frame = try JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any],
                   let id = frame["id"] as? String else { throw VoiceSocketError.connection }
+            operations.append(frame["operation"] as? String ?? "")
             switch frame["operation"] as? String {
+            case "EXTEND":
+                XCTAssertEqual(Set(frame.keys), ["id", "operation", "sessionId", "installationId"])
+                XCTAssertEqual(frame["sessionId"] as? String, lastStart["sessionId"] as? String)
+                XCTAssertEqual(frame["installationId"] as? String, lastStart["installationId"] as? String)
+                onExtend?()
+                if !ignoreExtension {
+                    let reply = #"{"ok":true,"extended":true,"remainingMs":321000}"#
+                    let response: [String: Any] = ["id": id, "status": 200, "body": reply]
+                    let bytes = try JSONSerialization.data(withJSONObject: response)
+                    inbox.continuation.yield(.string(String(decoding: bytes, as: UTF8.self)))
+                }
             case "POST":
                 lastStart = frame
                 inbox.continuation.yield(.string(#"{"id":"\#(id)","status":200}"#))
@@ -214,6 +282,7 @@ final class VoiceSocketTests: XCTestCase {
                 streamID = id
                 inbox.continuation.yield(.string(#"{"id":"\#(id)","status":200,"stream":true}"#))
             case "DELETE":
+                onStop?()
                 endEvents()
                 if let hangupStatus {
                     inbox.continuation.yield(.string(#"{"id":"\#(id)","status":\#(hangupStatus)}"#))
@@ -232,6 +301,111 @@ final class VoiceSocketTests: XCTestCase {
         let response = try await socket.request("EVENTS")
         XCTAssertEqual(response.status, 200)
         return socket
+    }
+
+    #if DEBUG
+    func testHiddenCaptionStreamReachesMarkedReportWithoutDeveloperRecording() async throws {
+        let transport = Transport()
+        let socket = try await open(transport)
+        defer { socket.close() }
+        _ = try await socket.request("POST", body: "fixture", captions: false, newsMode: "single_card",
+                                     continuation: ["history": []])
+        let voice = NewsVoice()
+        voice.prepareTestCall().attachTestCall(socket: socket, remaining: 300)
+        let fragment = #"data: {"type":"caption","fragment":{"role":"user","delta":"Go back","start_ms":1,"end_ms":100}}"#
+        socket.onChunk?(String(fragment.prefix(23)))
+        socket.onChunk?(String(fragment.dropFirst(23)) + "\n\n")
+        voice.issues.mark()
+        let reply = #"data: {"type":"caption","fragment":{"role":"assistant","delta":"Here is your previous story.","start_ms":101,"end_ms":500}}"#
+        socket.onChunk?(reply + "\n\n")
+        XCTAssertEqual(voice.caption, "")
+        let ended = expectation(description: "test call closed")
+        transport.onStop = { ended.fulfill() }
+        voice.stop()
+        await fulfillment(of: [ended], timeout: 2)
+        let report = SupportReport(category: .navigation, note: "", snapshots: voice.issues.marks, includeConversation: true)
+        XCTAssertTrue(report.body.contains("You: Go back"))
+        XCTAssertTrue(report.body.contains("Assistant: Here is your previous story."))
+        XCTAssertTrue(report.body.contains("Ended by user"))
+        XCTAssertEqual(transport.operations, ["EVENTS", "POST", "DELETE"])
+    }
+
+    func testStopDuringExtensionCannotReviveCall() async throws {
+        for reason in ["user", "background", "withdrawn"] {
+            let transport = Transport()
+            let socket = try await open(transport)
+            defer { socket.close() }
+            _ = try await socket.request("POST", body: "fixture", newsMode: "single_card")
+            let endpoint = URL(string: "https://voice.invalid")!
+            let voice = VoiceConnection(configuration: .init(origin: endpoint, socketEndpoint: endpoint,
+                                                              guestEndpoint: nil, durationSeconds: 300))
+            var notices: [VoiceConnection.TimeNotice] = []
+            var results: [VoiceConnection.ExtensionResult] = []
+            voice.onExtensionResult = { results.append($0) }
+            let ended = expectation(description: "DELETE after " + reason)
+            transport.onStop = { ended.fulfill() }
+            transport.onExtend = { voice.stop(reason: reason) }
+            voice.onTimeNotice = { notice in
+                notices.append(notice)
+                if notice == .offer { voice.extendSession(); voice.extendSession() }
+            }
+            voice.attachTestCall(socket: socket, remaining: 21)
+            await fulfillment(of: [ended], timeout: 2)
+            XCTAssertEqual(notices, [.offer, .requesting])
+            XCTAssertEqual(results, [.interrupted])
+            XCTAssertFalse(voice.active)
+            XCTAssertEqual(transport.operations, ["EVENTS", "POST", "EXTEND", "DELETE"])
+        }
+    }
+
+    func testConfirmedExtensionReplacesWarningAndOriginalTimer() async throws {
+        let transport = Transport()
+        let socket = try await open(transport)
+        defer { socket.close() }
+        _ = try await socket.request("POST", body: "fixture", newsMode: "single_card")
+        let endpoint = URL(string: "https://voice.invalid")!
+        let voice = VoiceConnection(configuration: .init(origin: endpoint, socketEndpoint: endpoint,
+                                                          guestEndpoint: nil, durationSeconds: 300))
+        let added = expectation(description: "time added")
+        var results: [VoiceConnection.ExtensionResult] = []
+        voice.onExtensionResult = { results.append($0) }
+        let ended = expectation(description: "confirmed stop")
+        transport.onStop = { ended.fulfill() }
+        var notices: [VoiceConnection.TimeNotice] = []
+        voice.onTimeNotice = { notice in
+            notices.append(notice)
+            if notice == .offer { voice.extendSession() }
+            if notice == .added { added.fulfill() }
+        }
+        voice.attachTestCall(socket: socket, remaining: 0.5)
+        await fulfillment(of: [added], timeout: 2)
+        try await Task.sleep(for: .milliseconds(650))
+        XCTAssertTrue(voice.active)
+        voice.extendSession()
+        XCTAssertEqual(notices, [.offer, .requesting, .added])
+        XCTAssertEqual(results, [.added])
+        voice.stop()
+        await fulfillment(of: [ended], timeout: 2)
+        XCTAssertEqual(transport.operations, ["EVENTS", "POST", "EXTEND", "DELETE"])
+    }
+    #endif
+
+    func testExtensionUsesOneCallAndStillAllowsConfirmedStop() async throws {
+        for ignore in [false, true] {
+            let transport = Transport()
+            transport.ignoreExtension = ignore
+            let socket = try await open(transport)
+            defer { socket.close() }
+            _ = try await socket.request("POST", body: "fixture", newsMode: "single_card")
+            let response = try? await socket.request("EXTEND")
+            XCTAssertEqual(response?.status, ignore ? nil : 200)
+            socket.prepareForHangup()
+            let late = try? await socket.request("EXTEND")
+            XCTAssertNil(late)
+            let ended = try await socket.request("DELETE")
+            XCTAssertEqual(ended.status, 204)
+            XCTAssertEqual(transport.operations, ["EVENTS", "POST", "EXTEND", "DELETE"])
+        }
     }
 
     func testSingleCardStartOnlyRequestsDiagnosticsWhenEnabled() async throws {
@@ -540,6 +714,107 @@ final class NewsModelTests: XCTestCase {
 
 @MainActor
 final class IssueReportTests: XCTestCase {
+    func testReturnToHeadlinesKeepsOnlyThePreviousStoryNumber() throws {
+        let log = IssueLog()
+        log.begin(interview: false, story: true)
+        log.observe(["screen": ["view": "exploration", "storyId": "private"]], openStoryNumber: 4)
+        log.record(.listUpdate)
+        log.observe(["screen": ["view": "stories", "visibleStoryIds": ["private"]], "outcome": "ok"])
+        log.mark()
+        log.end("user")
+        let text = try XCTUnwrap(log.marks.first).timeline
+        XCTAssertTrue(text.contains("Screen at mark: Headlines"))
+        XCTAssertTrue(text.contains("Previously open: #4"))
+        XCTAssertTrue(text.contains("Received Headlines view"))
+        XCTAssertFalse(text.contains("private"))
+        XCTAssertFalse(text.contains("Tapped All stories"))
+    }
+
+    func testGroupedReportPreservesChosenMomentsAndRejectsEmptyCopy() {
+        let log = IssueLog()
+        for event in [IssueEvent.tappedStory, .tappedList, .skippedUpdate] {
+            log.begin(interview: false, story: false)
+            log.record(event)
+            log.mark()
+            log.end("user")
+        }
+        let all = SupportReport(category: .navigation, note: "Unexpected jump", snapshots: log.marks)
+        XCTAssertEqual(all.body.components(separatedBy: "Screen at mark").count, 4)
+        XCTAssertTrue(all.body.contains("Issue 3 of 3"))
+        XCTAssertTrue(all.body.contains("Tapped All stories"))
+        let subset = SupportReport(category: .navigation, note: "", snapshots: [log.marks[0], log.marks[2]])
+        XCTAssertFalse(subset.body.contains("Tapped All stories"))
+        XCTAssertTrue(subset.body.contains("Issue 2 of 2"))
+        XCTAssertTrue(subset.canShare)
+        XCTAssertFalse(SupportReport(category: .voice, note: "   \n", snapshots: []).canShare)
+        XCTAssertTrue(SupportReport(category: .voice, note: "UI issue", snapshots: []).canShare)
+        for mark in subset.snapshots { log.discard(mark.id) }
+        XCTAssertEqual(log.marks.map(\.id), [all.snapshots[1].id])
+    }
+
+    func testExtensionOutcomeSurvivesRollingWindowAndResetsForNewCall() throws {
+        var time = Date()
+        let log = IssueLog(now: { time })
+        for outcome in [IssueEvent.extraAdded, .extraFailed, .extraInterrupted, .extraTimedOut, .extraDeclined] {
+            log.begin(interview: false, story: true)
+            log.record(.connected)
+            time.addTimeInterval(272)
+            log.record(.extraRequested)
+            log.record(outcome)
+            time.addTimeInterval(128)
+            log.mark()
+            log.end("user")
+            let timeline = try XCTUnwrap(log.marks.last).timeline
+            XCTAssertTrue(timeline.contains("Time in call: 6:40"))
+            XCTAssertTrue(timeline.contains("Extension at mark: " + outcome.rawValue))
+        }
+        log.begin(interview: false, story: false)
+        log.end("user")
+        XCTAssertFalse(try XCTUnwrap(log.latest()).timeline.contains("Extension at mark"))
+    }
+
+    #if DEBUG
+    func testSpeechIsOptInAndBoundedToEachMark() throws {
+        var time = Date()
+        let log = IssueLog(now: { time })
+        log.begin(interview: true, story: false)
+        log.recordSpeech(role: "user", delta: "interview")
+        log.mark()
+        log.end("user")
+        XCTAssertTrue(log.marks.isEmpty)
+        log.begin(interview: false, story: true)
+        log.recordSpeech(role: "assistant", delta: "too early")
+        time.addTimeInterval(91)
+        log.recordSpeech(role: "user", delta: "Can you")
+        log.recordSpeech(role: "user", delta: " go back?")
+        log.recordSpeech(role: "system", delta: "unexpected")
+        log.mark()
+        time.addTimeInterval(5)
+        log.recordSpeech(role: "assistant", delta: "Here is the story.")
+        time.addTimeInterval(6)
+        log.recordSpeech(role: "assistant", delta: "too late")
+        log.end("user")
+        let safe = SupportReport(category: .voice, note: "", snapshots: log.marks)
+        XCTAssertFalse(safe.body.contains("go back"))
+        XCTAssertFalse(safe.body.contains("Here is"))
+        let report = SupportReport(category: .voice, note: "", snapshots: log.marks, includeConversation: true)
+        XCTAssertTrue(report.body.contains("You: Can you go back?"))
+        XCTAssertTrue(report.body.contains("Assistant: Here is the story."))
+        for word in ["interview", "unexpected", "too early", "too late"] {
+            XCTAssertFalse(report.body.contains(word))
+        }
+        log.begin(interview: false, story: false)
+        log.recordSpeech(role: "user", delta: "new session")
+        log.end("transport")
+        let latest = try XCTUnwrap(log.latest())
+        XCTAssertFalse(latest.transcript.contains("go back"))
+        XCTAssertTrue(latest.transcript.contains("new session"))
+        log.clear()
+        XCTAssertNil(log.latest())
+        XCTAssertTrue(log.marks.isEmpty)
+    }
+    #endif
+
     func testOnlyLocalLabelsReachThePreview() throws {
         let log = IssueLog()
         log.begin(interview: false, story: false)
@@ -826,5 +1101,29 @@ extension BriefingProfileTests {
         XCTAssertEqual(model.stories.compactMap { $0["id"] as? String }, Array(ordered.reversed()))
         model.personalize(nil)
         XCTAssertEqual(model.stories.compactMap { $0["id"] as? String }, original)
+    }
+}
+
+final class NewsVoiceOriginTests: XCTestCase {
+    @MainActor func testAppStoreVoiceUsesOnlyTheNewsService() {
+        let id = "me.thomasdevito.flowpathnews"
+        let service = "https://flowpath-news-voice-317729996674.us-east4.run.app"
+        let configured = Bundle.main.object(forInfoDictionaryKey: "FlowPathNewsVoiceOrigin") as? String
+        XCTAssertEqual(configured, service)
+        XCTAssertEqual(NewsVoice.voiceOrigin(bundleID: id, configured: configured).absoluteString, service)
+        for invalid in [nil, service + "/redirect", service + ".other.run.app", "https://another.run.app"] {
+            XCTAssertEqual(NewsVoice.voiceOrigin(bundleID: id, configured: invalid).host, "flowpathapp.com")
+        }
+        XCTAssertEqual(NewsVoice.voiceOrigin(bundleID: nil, configured: service).host, "flowpathapp.com")
+    }
+
+    @MainActor func testTestBundleAcceptsOnlySecureCloudRunOrigin() {
+        let valid = "https://flowpath-news-test-123.us-central1.run.app"
+        let id = "me.thomasdevito.flowpathnews.test"
+        XCTAssertEqual(NewsVoice.voiceOrigin(bundleID: id, configured: valid).absoluteString, valid)
+        for bad in ["http://example.run.app", "https://run.app", "https://example.run.app.evil.com", "https://example.run.app/path", "https://user@example.run.app", "https://example.run.app?x=1", "https://example.run.app:443"] {
+            XCTAssertEqual(NewsVoice.voiceOrigin(bundleID: id, configured: bad).host, "flowpathapp.com")
+        }
+        XCTAssertEqual(NewsVoice.voiceOrigin(bundleID: "me.thomasdevito.flowpathnews", configured: valid).host, "flowpathapp.com")
     }
 }

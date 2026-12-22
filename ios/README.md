@@ -4,7 +4,7 @@ Open [FlowPathNews.xcodeproj](FlowPathNews.xcodeproj) in Xcode and choose the sh
 
 ## Running the app
 
-Normal launches use the existing HTTPS and WebSocket endpoints at flowpathapp.com. Opening the app can trigger paid ranking when the briefing expires. Opening a story or starting voice may consume additional API usage. The app needs no OpenAI key. Provider selection, instructions, context retention and usage limits belong to the hosted service.
+In version 1.1, the briefing and story requests use flowpathapp.com. Both iPhone builds use the dedicated News voice service on Google Cloud Run for guest sessions and WebSocket connections. Opening the app can trigger paid ranking when the briefing expires. Opening a story or starting voice may consume additional API usage. The app needs no OpenAI key. Provider selection, instructions, context retention and usage limits belong to the hosted service.
 
 For a fully offline preview use a **Debug** build with the launch argument `-offline`. It uses a fictional briefing, disables voice calls, and isolates preview preferences. The seven bundled voice samples work without a microphone. `-resetPreview` resets only this preview's settings. Release builds exclude this preview and the screenshot shortcuts.
 
@@ -16,6 +16,8 @@ xcodebuild -project ios/FlowPathNews.xcodeproj -scheme FlowPathNews \
   -parallel-testing-enabled NO test
 ```
 
+For offline extension UI testing add `-simulateVoice -simulateTimeWarning` to `-offline`, skip the interview, open the briefing and tap the waveform. Confirm **Add 5 minutes** leaves the same call active and the waveform still ends it. This preview simulates confirmation. The socket tests exercise timing and hangup separately. A hosted check needs a server advertising `canExtend`, a compatible iPhone build and explicit live-test approval. On shorter hosts only the warning appears. **Continue conversation** after a stop always starts a new call.
+
 A generic iPhone build can be checked locally without signing or uploading.
 
 ```sh
@@ -23,19 +25,24 @@ xcodebuild -project ios/FlowPathNews.xcodeproj -scheme FlowPathNews \
   -destination 'generic/platform=iOS' -configuration Release CODE_SIGNING_ALLOWED=NO build
 ```
 
-## Build 15 phone checks
+## Version 1.1 (20) phone checks
 
 The separate **FlowPath News Test** build uses these command-line overrides at the end of the Xcode build command. Keep the normal app target and installed app intact.
 
 ```sh
 xcodebuild -project ios/FlowPathNews.xcodeproj -scheme FlowPathNews -configuration Release \
-  -destination 'generic/platform=iOS' CURRENT_PROJECT_VERSION=15 PRODUCT_BUNDLE_IDENTIFIER=me.thomasdevito.flowpathnews.test \
+  -destination 'generic/platform=iOS' CURRENT_PROJECT_VERSION=20 PRODUCT_BUNDLE_IDENTIFIER=me.thomasdevito.flowpathnews.test \
   'INFOPLIST_KEY_CFBundleDisplayName=FlowPath News Test' \
+  FLOWPATH_NEWS_VOICE_ORIGIN=https://flowpath-news-voice-317729996674.us-east4.run.app \
   SWIFT_ACTIVE_COMPILATION_CONDITIONS=FLOWPATH_DIAGNOSTICS
 ```
 
+- Light with blue accents is the default. Switch to Dark in **About → Appearance**, then tap the voice name and choose one of the 12 presets or **Custom color** under **App color**. Verify the accent on Story, Answer and Sources. Relaunch to verify both settings persist on the device and the voice stays selected. Test the Home Screen’s Light and Dark icon appearances separately. iOS chooses the icon independently of the in-app setting.
+- Confirm the welcome screen keeps the wave 65% up the screen and goes straight from **Tap the waveform to begin** to **Read without voice**. Test the hold preview and the story slide with Reduce Motion on and off.
+- With voice on and off, scroll the headlines. Cards should scroll through the bottom edge, and the last card should rest fully above the home indicator.
 - On the briefing, try “Give me more headlines”, then ask for a quick summary. Stay on the list. With one headline highlighted, ask for a deeper comparison. Verify **Story**, **Answer** and **Sources** by swiping and by voice. Sources are also available before a follow-up.
 - End the conversation manually. Tap **Continue conversation** and ask about the last answer. Repeat with **Start fresh** to clear prior dialogue. Test the warning about 30 seconds before the hosted limit and confirm the microphone stays off until you choose to reconnect.
+- With no saved profile, choose **Skip for now**. The interview should stay out of the way for the current run and be offered again after a full relaunch.
 - In the optional interview, skip a question and correct an answer. Agree to finish by voice or tap **Finish interview**. Check for a brief saved confirmation without a review sheet. Relaunch and check **About → Your Briefing**. Canceling a retake should keep the previous profile. You can also edit or delete it there. Manual setup and **Read without voice** work without the microphone.
 - Check that the screen stays awake during a hands-free interview or news conversation and returns to normal Auto-Lock afterward. Switching apps or locking manually should end the session.
 - Check that the wave starts near the upper third of the screen, grows with either speaker and settles between turns. With voice off, hold a headline to preview the summary, lift to dismiss it, and tap to open. A drag should still scroll. With voice on, the highlight should survive a pause and a follow-up, move to a new subject and clear on manual browsing, “let me read” or hangup.
@@ -43,15 +50,25 @@ xcodebuild -project ios/FlowPathNews.xcodeproj -scheme FlowPathNews -configurati
 - Wait for the briefing to be ready. Confirm that tapping the waveform moves it to the top as the stories appear. Compare **Open up number five** against the actual fifth headline. Try two separate scroll requests, then **Go back**. Check that saying **Hey** alone leaves the page alone.
 - In an ordinary conversation, give a time preference for today. Reopen **Your Briefing** to check that the saved time has stayed the same.
 
-The saved profile lives in a protected app-support directory excluded from backups. Voice interview audio and temporary transcripts are processed by OpenAI. Interview text is excluded from issue reports. The app keeps the first three stories and ranks the remaining headlines on the phone. Only the resulting ID order, preferred depth and available minutes accompany a personalized voice session. Each session still has a five-minute maximum.
+The saved profile lives in a protected app-support directory excluded from backups. Voice interview audio and temporary transcripts are processed by OpenAI. Interview text is excluded from issue reports. The app keeps the first three stories and ranks the remaining headlines on the phone. Only the resulting ID order, preferred depth and available minutes accompany a personalized voice session. Interviews stay capped at five minutes. When the server offers an extension during a news conversation, tap **Add 5 minutes** near 4:30. Check that the story and conversation continue through minute five, then end by minute ten. A quiet minute can trigger the 45-second idle timeout.
 
 ## Reporting issues
 
 ### Public reports
 
-With developer diagnostics off, tap **Mark issue** during a news conversation, then **Review marked issue** after ending it. A mark keeps up to 90 seconds of prior activity and ten seconds afterward. Up to five marks remain in memory until discarded, sent to Mail, cleared by permission withdrawal or the process exits. If the voice ends before you mark anything, open **About → Report an issue** within 90 seconds to opt into recent details. You can also write a report without a call.
+Tap **Mark issue** during a news conversation, then **Review marked issue** after ending it. A mark keeps up to 90 seconds of prior activity and ten seconds afterward. Up to five marks remain in memory until discarded, sent to Mail, cleared by permission withdrawal or the process exits. If the voice ends before you mark anything, open **About → Report an issue** within 90 seconds to opt into recent details. You can also write a report without a call.
 
-Check the preview with and without technical details. It should show only the chosen category, optional note and, when included, app and iOS versions, screen names and timed event labels. The timeline excludes interview activity, audio, transcripts, headlines, screenshots and identifiers. **Copy report** expires after ten minutes on this iPhone. With Mail set up, verify **Review in Mail** opens a draft addressed to flowpathsupport@icloud.com and cancel it without sending. Without Mail, check that the address and copy option are available. Confirm inbox delivery separately before release.
+Mark three moments and open **Review marked issues**. All marks start selected. Deselect one, then use **Select All** to include every mark in chronological order. An unmarked last conversation is a separate opt-in choice. The category and note apply to the entire report. The details switch remembers your choice for marks while the app is running. If details are off, add a note before copying or opening Mail.
+
+Type a note. Tap outside the field or use **Done** above the keyboard. The note and report preview should stay visible. **Close** dismisses the review.
+
+Check that the preview, **Copy All Reports** and **Review in Mail** use the same report. A copy expires in ten minutes on this device. Mail addresses the draft to flowpathsupport@icloud.com. Cancel without sending. Copying, canceling and saving drafts should keep the marks. A successful send removes only the included snapshots.
+
+Details include versions, elapsed time, extension outcome, screen events and story positions. Try opening an article, asking for all headlines, then saying “Can you go back?” and check that the same story reopens. Compare the phone’s screen with the events in the report. Public reports omit audio, transcripts, article titles, screenshots and device IDs.
+
+### News Test conversation text
+
+In the separate News Test build, the ordinary flag also keeps nearby transcript fragments in memory, even with onscreen captions and developer recording off. After choosing the moments to report, turn on **Include conversation text**. Verify both speakers appear in the preview. Changing the selection turns this option off. This is separate from the optional developer recorder below. Interviews are excluded from both.
 
 ### Developer diagnostics
 

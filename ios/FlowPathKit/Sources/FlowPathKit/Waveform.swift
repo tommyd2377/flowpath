@@ -64,16 +64,18 @@ public struct VoiceWaveform: View {
     public let active: Bool
     public let connecting: Bool
     public let color: Color
+    private let peak: Color
     @State private var motion = WaveformMotion()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var phase
 
     public init(levels: CurrentValueSubject<Float, Never>, active: Bool, connecting: Bool,
-                color: Color = Color(hex: 0x477AFF)) {
+                color: Color = Color(hex: 0x477AFF), peak: Color = .white) {
         self.levels = levels
         self.active = active
         self.connecting = connecting
         self.color = color
+        self.peak = peak
     }
 
     public var body: some View {
@@ -82,7 +84,7 @@ public struct VoiceWaveform: View {
             Canvas { context, size in
                 let angle = reduceMotion ? 0 : frame.angle
                 let height = min(56, size.height * 0.48) * frame.strength
-                let gradient = Gradient(colors: [color.opacity(0), color, color, .white,
+                let gradient = Gradient(colors: [color.opacity(0), color, color, peak,
                                                   color, color.opacity(0.75), color.opacity(0)])
                 let shade = GraphicsContext.Shading.linearGradient(gradient, startPoint: .zero,
                                                                      endPoint: CGPoint(x: size.width, y: 0))

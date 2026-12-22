@@ -15,19 +15,33 @@ public struct FlowVoice: Identifiable, Hashable {
 
 /// A reusable voice selector. Samples are bundled locally and play only when
 /// the listener explicitly taps the preview control.
-public struct VoicePicker: View {
+public struct VoicePicker<Options: View>: View {
     public let voices: [FlowVoice]
     @Binding public var selected: String
     @Binding public var captions: Bool
     public let accent: Color
+    private let title: String
+    private let options: Options
+    @Environment(\.colorScheme) private var scheme
     @Environment(\.dismiss) private var dismiss
     @StateObject private var preview = VoicePreviewPlayer()
 
-    public init(voices: [FlowVoice], selected: Binding<String>, captions: Binding<Bool>, accent: Color) {
+    public init(voices: [FlowVoice], selected: Binding<String>, captions: Binding<Bool>, accent: Color,
+                title: String = "Choose a voice", @ViewBuilder options: () -> Options) {
         self.voices = voices
         self._selected = selected
         self._captions = captions
         self.accent = accent
+        self.title = title
+        self.options = options()
+    }
+
+    public init(voices: [FlowVoice], selected: Binding<String>, captions: Binding<Bool>, accent: Color) where Options == EmptyView {
+        self.init(voices: voices, selected: selected, captions: captions, accent: accent) { EmptyView() }
+    }
+
+    private var rowColor: Color {
+        scheme == .dark ? Color(red: 0.09, green: 0.11, blue: 0.17) : .white
     }
 
     public var body: some View {
@@ -44,10 +58,10 @@ public struct VoicePicker: View {
                                     VStack(alignment: .leading, spacing: 4) {
                                         Text(voice.name)
                                             .font(.body.weight(.medium))
-                                            .foregroundStyle(.white)
+                                            .foregroundStyle(.primary)
                                         Text(voice.accent)
                                             .font(.subheadline)
-                                            .foregroundStyle(Color(red: 0.66, green: 0.70, blue: 0.78))
+                                            .foregroundStyle(scheme == .dark ? Color(red: 0.66, green: 0.70, blue: 0.78) : Color(hex: 0x56657B))
                                     }
                                     Spacer(minLength: 8)
                                     if selected == voice.id {
@@ -77,7 +91,7 @@ public struct VoicePicker: View {
                             .accessibilityIdentifier("preview-\(voice.id)")
                         }
                         .padding(.vertical, 3)
-                        .listRowBackground(Color(red: 0.09, green: 0.11, blue: 0.17))
+                        .listRowBackground(rowColor)
                     }
                 } header: {
                     Text("Voice")
@@ -85,19 +99,20 @@ public struct VoicePicker: View {
                     Text("Tap play to hear a short sample. Your voice choice applies to your next conversation.")
                 }
 
+                options.listRowBackground(rowColor)
+
                 Section {
                     Toggle("Show live captions", isOn: $captions)
                         .tint(accent)
                         .accessibilityIdentifier("captions-toggle")
-                        .listRowBackground(Color(red: 0.09, green: 0.11, blue: 0.17))
+                        .listRowBackground(rowColor)
                 } footer: {
                     Text("Captions show conversation text on this device while you talk. They disappear when the conversation ends.")
                 }
             }
             .scrollContentBackground(.hidden)
-            .background(Color(red: 0.051, green: 0.063, blue: 0.09))
-            .preferredColorScheme(.dark)
-            .navigationTitle("Choose a voice")
+            .background(scheme == .dark ? Color(red: 0.051, green: 0.063, blue: 0.09) : Color(hex: 0xF6F8FC))
+            .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {

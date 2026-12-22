@@ -34,7 +34,7 @@ GPT-Live has no per-response speech-finished event. The guide therefore requires
 
 ## Audio and lifecycle
 
-Each FlowPath voice session has a five-minute maximum and an independent session ID. Each hosted lease belongs to one visitor/session pair. Different visitors can talk concurrently, and a returning browser can start another session the same day. Local HTTP routing also isolates sessions by ID. A confirmed hangup releases its own lease, and canceled handshakes finish provider cleanup first. The browser waits for its own hangup attempt before processing a manual restart. Unconfirmed cleanup remains attached only to the old session until expiry.
+Each FlowPath voice session starts with up to five minutes and an independent session ID. Each hosted lease belongs to one visitor/session pair. Different visitors can talk concurrently, and a returning browser can start another session the same day. Local HTTP routing also isolates sessions by ID. A confirmed hangup releases its own lease, and canceled handshakes finish provider cleanup first. The browser waits for its own hangup attempt before processing a manual restart. Unconfirmed cleanup remains attached only to the old session until expiry.
 
 FlowPath keeps microphone capture and outgoing audio enabled during the greeting on all devices. Browser echo cancellation remains active. Test this on physical iPhone speakers. The optional startup guard is disabled for News.
 
@@ -59,6 +59,8 @@ Studio's daily voice allowance now bounds session starts/openings and delegated 
 ## iPhone single-card sessions
 
 Build 13 sends an optional `continuation` object on non-interview sessions. Its presence requests transcript fragments even with captions and diagnostics off. Recent dialogue stays in phone memory for up to five minutes after stopping. **Continue** starts a new session and supplies up to eight messages (6,400 UTF-8 bytes total), the active headline when applicable and the current answer for that story if it fits in 12,000 bytes. Treat all resumed material as untrusted context. **Start fresh** clears the previous dialogue. Neither option starts automatically.
+
+For an ordinary iPhone conversation the server starts with at most 300 seconds. A host with 600 seconds available after reserving 15 seconds for cleanup advertises `canExtend` in its readiness response. During the final 30 seconds of the initial period, **Add 5 minutes** sends one `EXTEND` on the existing socket with the same session and installation IDs and no body. After confirmation, the phone rearms its warning and stop timers. The server caps both the socket and the provider at ten minutes from the original socket opening. No new provider session, guest, history transfer or allowance reset occurs. An unanswered request leaves the phone's original deadline intact. Manual stop, lost transport, withdrawal, backgrounding and the 45-second inactivity rule still end the conversation. Interviews and browser sessions retain their original limit.
 
 The hosted readiness response includes `remainingMs` so the warning follows the actual socket deadline. The phone distinguishes a time limit, idle timeout, provider failure, lost transport and manual stop. With diagnostics enabled, a user can mark the previous session for 90 seconds after disconnection.
 
@@ -85,3 +87,11 @@ With explicit diagnostic opt-in, the phone receives streamed speech fragments, r
 Offline unit and browser tests use synthetic data, provider events and audio levels. They validate request schemas, tool limits, cancellation, publication boundaries, readiness and close handling. They do not establish model quality, provider account access, audio-only SDP interoperability, production hosting lifetime, or an iPhone echo fix. Those require a separately authorized live test. The seven pre-recorded samples were generated once using GPT-Live-1.1. Generating a new set requires a separate approved live-call budget.
 
 References: [migration](https://developers.openai.com/api/docs/guides/live-migration), [client delegation](https://developers.openai.com/api/docs/guides/live-delegation), [sessions](https://developers.openai.com/api/docs/guides/live-conversations), [WebRTC](https://developers.openai.com/api/docs/guides/voice-webrtc?api=live), [server control](https://developers.openai.com/api/docs/guides/voice-server-controls?api=live).
+
+## News iPhone voice hosting
+
+News 1.1 and News Test send only the guest request and session socket to the dedicated Cloud Run service. The release app accepts only the exact News service origin. Version 1.0, the browser, story API, saved analysis and web pages retain their Vercel addresses. Media still runs directly between the iPhone and OpenAI. Keep the two hosts' guest cookies separate.
+
+Cloud Run uses a 630-second HTTP/1 request timeout. The News server enforces the shorter in-app deadlines. Only the Google identity assigned to the News service can make voice-data requests. Vercel checks issuer, audience, service email and immutable account ID. A random per-connection owner binds each request to its active session. No database credentials are stored on the voice server. The signed-in infrastructure check uses HEAD and never opens a model session.
+
+Build a fresh container context with `node cloud/voice/package.mjs /path/to/new-directory`. Upload only its Dockerfile and server.cjs. Verify the pinned identity before deployment. Check `/api/health` on the service, rejection of an ungranted socket, and readiness with a fresh guest and only a GET frame before phone testing. No live voice start is required for those checks.

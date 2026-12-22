@@ -94,8 +94,8 @@ public final class VoiceSocket {
     public func request(_ operation: String, body: String? = nil, voice: String? = nil, captions: Bool? = nil,
                         newsMode: String? = nil, diagnostics: Bool = false, briefing: [String: Any]? = nil,
                         continuation: [String: Any]? = nil) async throws -> Response {
-        guard !closed else { throw VoiceSocketError.connection }
-        guard ["GET", "POST", "DELETE", "STORY", "ACTION", "SCREEN", "EVENTS"].contains(operation),
+        guard !closed, !ending || operation == "DELETE" else { throw VoiceSocketError.connection }
+        guard ["GET", "POST", "DELETE", "STORY", "ACTION", "SCREEN", "EVENTS", "EXTEND"].contains(operation),
               body.map({ $0.utf16.count <= 32_768 }) ?? true else { throw VoiceSocketError.connection }
         let id = UUID().uuidString.lowercased()
         var frame: [String: Any] = [
@@ -118,15 +118,21 @@ public final class VoiceSocket {
         return try await withCheckedThrowingContinuation { continuation in
             pending[id] = continuation
             timeouts[id] = Task { [weak self] in
-                try? await Task.sleep(nanoseconds: 25_000_000_000)
+                try? await Task.sleep(nanoseconds: operation == "EXTEND" ? 5_000_000_000 : 25_000_000_000)
                 guard !Task.isCancelled, let self,
                       let waiting = self.pending.removeValue(forKey: id) else { return }
                 self.timeouts.removeValue(forKey: id)
-                waiting.resume(throwing: VoiceSocketError.connection)
-                self.finish(disconnected: true)
+                waiting.resume(throwing: operation == "EXTEND" ? VoiceSocketError.timeout : VoiceSocketError.connection)
+                if operation != "EXTEND" { self.finish(disconnected: true) }
             }
             Task { [weak self] in
                 guard let self else { return }
+                guard self.pending[id] != nil else { return }
+                if operation == "EXTEND" && self.ending {
+                    self.timeouts.removeValue(forKey: id)?.cancel()
+                    self.pending.removeValue(forKey: id)?.resume(throwing: VoiceSocketError.connection)
+                    return
+                }
                 do {
                     guard let socket = self.socket else { throw VoiceSocketError.connection }
                     try await socket.send(.string(text))
@@ -161,10 +167,12 @@ public final class VoiceSocket {
 
 public enum VoiceSocketError: LocalizedError {
     case connection
+    case timeout
     case response(String)
     public var errorDescription: String? {
         switch self {
         case .connection: return "The voice connection ended. Tap the waveform to reconnect."
+        case .timeout: return "The request timed out."
         case .response(let message): return message
         }
     }

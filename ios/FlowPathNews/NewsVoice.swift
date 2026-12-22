@@ -102,7 +102,7 @@ final class NewsVoice: ObservableObject {
     @Published var draft: BriefingProfile?
     @Published private(set) var speechRevision = 0
     @Published private(set) var narration = StoryNarration()
-    @Published private(set) var sessionWarning = false
+    @Published private(set) var timeNotice: VoiceConnection.TimeNotice?
     @Published private(set) var endNotice: String?
     @Published private var paused: ConversationMemory?
     private var expiry: Task<Void, Never>?
@@ -131,11 +131,33 @@ final class NewsVoice: ObservableObject {
     private let connection: VoiceConnection
     private var run: Run?
 
+    static func voiceOrigin(bundleID: String?, configured: String?) -> URL {
+        let fallback = URL(string: "https://flowpathapp.com")!
+        if bundleID == "me.thomasdevito.flowpathnews" {
+            let production = "https://flowpath-news-voice-317729996674.us-east4.run.app"
+            return configured == production ? URL(string: production)! : fallback
+        }
+        guard bundleID == "me.thomasdevito.flowpathnews.test",
+              let configured, let parts = URLComponents(string: configured),
+              parts.scheme == "https", let host = parts.host,
+              host == host.lowercased(), host.hasSuffix(".run.app"),
+              host.count > ".run.app".count,
+              parts.user == nil, parts.password == nil, parts.port == nil,
+              parts.path.isEmpty, parts.query == nil, parts.fragment == nil,
+              let url = parts.url else { return fallback }
+        return url
+    }
+
     init() {
+        let origin = Self.voiceOrigin(bundleID: Bundle.main.bundleIdentifier,
+                                      configured: Bundle.main.object(forInfoDictionaryKey: "FlowPathNewsVoiceOrigin") as? String)
+        var socket = URLComponents(url: origin, resolvingAgainstBaseURL: false)!
+        socket.scheme = "wss"
+        socket.path = "/api/session/connect"
         connection = VoiceConnection(configuration: .init(
-            origin: URL(string: "https://flowpathapp.com")!,
-            socketEndpoint: URL(string: "wss://flowpathapp.com/api/session/connect")!,
-            guestEndpoint: URL(string: "https://flowpathapp.com/api/session/guest")!,
+            origin: origin,
+            socketEndpoint: socket.url!,
+            guestEndpoint: origin.appendingPathComponent("api/session/guest"),
             durationSeconds: 300
         ))
         connection.onState = { [weak self] connecting, active in
@@ -187,11 +209,24 @@ final class NewsVoice: ObservableObject {
         }
         connection.onLevel = { [weak self] in self?.levels.send($0) }
         connection.onError = { [weak self] in self?.issues.record(.voiceError); self?.error = $0 }
-        connection.onSessionWarning = { [weak self] in self?.issues.record(.warning); self?.sessionWarning = true }
+        connection.onSessionWarning = { [weak self] in self?.issues.record(.warning) }
+        connection.onTimeNotice = { [weak self] notice in
+            self?.timeNotice = notice
+            if notice == .requesting { self?.recordExtension(.extraRequested) }
+        }
+        connection.onExtensionResult = { [weak self] result in
+            switch result {
+            case .added: self?.recordExtension(.extraAdded)
+            case .declined: self?.recordExtension(.extraDeclined)
+            case .timedOut: self?.recordExtension(.extraTimedOut)
+            case .failed: self?.recordExtension(.extraFailed)
+            case .interrupted: self?.recordExtension(.extraInterrupted)
+            }
+        }
         connection.onEndReason = { [weak self] in self?.run?.endReason = $0 }
         connection.onEnded = { [weak self] message in
             guard let self, let run = self.run else { return }
-            self.sessionWarning = false
+            self.timeNotice = nil
             self.issues.end(run.endReason)
             #if DEBUG || FLOWPATH_DIAGNOSTICS
             if !run.interview {
@@ -268,11 +303,27 @@ final class NewsVoice: ObservableObject {
                          continuation: interview ? nil : next.memory.continuation(resuming: next.resuming, display: display))
     }
 
+    private func recordExtension(_ event: IssueEvent) {
+        guard let run, !run.interview else { return }
+        issues.record(event)
+        #if DEBUG || FLOWPATH_DIAGNOSTICS
+        SessionDiagnostics.shared.record(.session, fields: ["event": event.rawValue])
+        #endif
+    }
+
     func dismissNarration() {
         if narration.target != nil { narration.dismiss() }
     }
 
     #if DEBUG
+    func prepareTestCall() -> VoiceConnection {
+        run = Run(storyID: nil, interview: false)
+        issues.begin(interview: false, story: false)
+        return connection
+    }
+
+    func simulateTimeNotice(_ notice: VoiceConnection.TimeNotice?) { timeNotice = notice }
+
     func simulateNarration(_ id: String) {
         narration.cue(id, revision: 0)
         narration.activity(playback: true)
@@ -284,6 +335,8 @@ final class NewsVoice: ObservableObject {
         connection.stop(reason: reason)
         if reason == "withdrawn" { discardContinuation(); issues.clear() }
     }
+    func dismissAddedTime() { if timeNotice == .added { timeNotice = nil } }
+    func addFiveMinutes() { connection.extendSession() }
     func setCaptions(_ enabled: Bool) { connection.setCaptions(enabled) }
 
     func action(_ action: [String: Any]) {
@@ -297,6 +350,7 @@ final class NewsVoice: ObservableObject {
             error = nil
         }
         if action["type"] as? String == "select_story", let id = action["storyId"] as? String {
+            issues.record(.tappedStory)
             run.returningToBriefing = false
             run.desiredStoryID = id
             Task { [weak self, weak run] in
@@ -314,6 +368,7 @@ final class NewsVoice: ObservableObject {
                 }
                 var body: [String: Any] = ["action": action]
                 if returning {
+                    self.issues.record(.tappedList)
                     run.returningToBriefing = true
                     run.desiredStoryID = nil
                 } else if let id = run.selectedStoryID { body["headlineId"] = id }
@@ -357,9 +412,9 @@ final class NewsVoice: ObservableObject {
         return screen["view"] as? String != "stories" || catalog == nil || screen["storyCatalogId"] as? String == catalog
     }
 
-    func screen(_ snapshot: [String: Any]) {
+    func screen(_ snapshot: [String: Any], openStoryNumber: Int?) {
         guard let run, active, !run.interview else { return }
-        issues.observe(snapshot)
+        issues.observe(snapshot, openStoryNumber: openStoryNumber)
         Task { [weak self, weak run] in
             guard let self, let run, self.run === run,
                   Self.acceptsScreen(snapshot, context: run.displayedContext, catalog: run.displayedCatalog) else { return }
@@ -381,9 +436,7 @@ final class NewsVoice: ObservableObject {
         if type == "caption", !run.interview, let fragment = event["fragment"] as? [String: Any],
            let role = fragment["role"] as? String, let delta = fragment["delta"] as? String {
             run.memory.append(role: role, delta: delta)
-            if !delta.isEmpty && (role == "user" || role == "assistant") {
-                issues.record(role == "user" ? .input : .output)
-            }
+            issues.recordSpeech(role: role, delta: delta)
         }
         #if DEBUG || FLOWPATH_DIAGNOSTICS
         let recorder = SessionDiagnostics.shared
@@ -404,6 +457,7 @@ final class NewsVoice: ObservableObject {
         #endif
         if ["research", "display", "story", "screen_request"].contains(type) {
             guard let revision = event["revision"] as? Int, revision >= 0, revision >= run.lastRevision else {
+                issues.record(.skippedUpdate)
                 #if DEBUG || FLOWPATH_DIAGNOSTICS
                 recorder.record(.error, fields: ["event": type, "reason": "stale revision"])
                 #endif
@@ -411,6 +465,7 @@ final class NewsVoice: ObservableObject {
             }
             if type == "display", let display = event["display"] as? [String: Any],
                display["revision"] as? Int != revision {
+                issues.record(.skippedUpdate)
                 #if DEBUG || FLOWPATH_DIAGNOSTICS
                 recorder.record(.error, fields: ["event": "display skipped", "reason": "display revision mismatch",
                                                 "revision": String(revision)])
@@ -433,9 +488,7 @@ final class NewsVoice: ObservableObject {
             if run.selectionPending && run.desiredStoryID != run.selectedStoryID { return }
             busy = event["busy"] as? Bool ?? false
             searchProgress = Self.progress(for: event)
-            if searchProgress != nil {
-                issues.record(event["stage"] as? String == "summarizing" ? .summarizing : .searching)
-            }
+            if let event = Self.searchEvent(for: event) { issues.record(event) }
             if !busy, let message = event["message"] as? String, !message.isEmpty {
                 issues.record(.voiceError)
                 error = String(message.prefix(300))
@@ -444,11 +497,14 @@ final class NewsVoice: ObservableObject {
             if var display = event["display"] as? [String: Any] {
                 let isList = display["view"] as? String == "stories"
                 if run.returningToBriefing && !isList || !run.returningToBriefing && run.desiredStoryID != run.selectedStoryID {
+                    issues.record(.skippedUpdate)
                     #if DEBUG || FLOWPATH_DIAGNOSTICS
                     recorder.record(.result, fields: ["event": "display skipped", "reason": "newer selection pending"])
                     #endif
                     return
                 }
+                issues.record(isList ? .listUpdate : .storyUpdate)
+                if !isList, !followUpKey(display).isEmpty { issues.record(.answerReceived) }
                 if isList { run.returningToBriefing = false; run.desiredStoryID = run.selectedStoryID }
                 if let previous = run.previousDisplay {
                     if isList || !followUpKey(display).isEmpty || run.desiredStoryID != (previous["headline"] as? [String: Any])?["id"] as? String {
@@ -477,6 +533,15 @@ final class NewsVoice: ObservableObject {
             } else { issues.record(.request) }
             onDisplay?(["_screenRequest": event])
         default: break
+        }
+    }
+
+    static func searchEvent(for event: [String: Any]) -> IssueEvent? {
+        switch event["stage"] as? String {
+        case "unavailable": return .searchFailed
+        case "superseded": return .searchReplaced
+        case "summarizing": return progress(for: event) == nil ? nil : .summarizing
+        default: return progress(for: event) == nil ? nil : .searching
         }
     }
 
