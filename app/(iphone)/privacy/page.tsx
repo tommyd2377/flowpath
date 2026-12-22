@@ -9,7 +9,7 @@ export const metadata = {
 export default function PrivacyPage() {
   return (
     <InformationPage title="Privacy policy">
-      <time dateTime="2026-12-18">Updated December 18, 2026</time>
+      <time dateTime="2026-12-22">Updated December 22, 2026</time>
       <p>Thomas DeVito provides FlowPath News for iPhone and these help pages. You can browse
         the briefing without an account or microphone access. You decide whether to use AI
         story analysis and voice conversations.</p>
@@ -68,10 +68,12 @@ export default function PrivacyPage() {
         data controls</a>. By default, its abuse monitoring logs may include content for up to
         30 days. Retention can vary by feature and configuration, and legal obligations may
         require longer retention.</p>
-      <p>When you use the app or visit these pages, our hosting provider
-        {' '}<a href="https://vercel.com/legal/privacy-policy">Vercel</a> processes technical
-        information such as your IP address, device or browser information and request times
-        to deliver and protect the service. Diagnostic log retention depends on the
+      <p><a href="https://vercel.com/legal/privacy-policy">Vercel</a> hosts the website,
+        the story service and voice connections for earlier versions of the app.
+        From version 1.1, <a href="https://cloud.google.com/terms/cloud-privacy-notice">Google Cloud</a> manages
+        voice session connections. Microphone audio goes directly to OpenAI. These providers
+        process technical information such as your IP address, device or browser information
+        and request times to deliver and protect the service. Diagnostic log retention depends on the
         provider’s settings. News sources and other sites you open have their own policies.</p>
       <p>FlowPath News does not sell your data or track you across other companies’ apps and
         websites for advertising.</p>

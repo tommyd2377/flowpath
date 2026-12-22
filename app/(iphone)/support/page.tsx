@@ -23,7 +23,8 @@ export default function SupportPage() {
       <details>
         <summary>How do I report an issue?</summary>
         <p>During a news conversation, tap the flag to mark the moment without interrupting the voice.
-          When the conversation ends, tap Review marked issue. If the voice cut out first, open
+          After the call, review your marks. In version 1.1, choose individual moments or tap
+          Select All to include them in one report. If the voice cut out first, open
           About → Report an issue within 90 seconds to include recent activity. You can also use
           About to describe a problem without starting a conversation.</p>
         <p>Choose the issue, describe what happened and check the preview. You can turn off
@@ -47,7 +48,10 @@ export default function SupportPage() {
       </details>
       <details>
         <summary>Why did the conversation stop?</summary>
-        <p>A session can last up to five minutes and ends after about 45 seconds of inactivity.
+        <p>A conversation lasts up to five minutes. In version 1.1, if <strong>Add 5 minutes</strong> appears
+          during the final 30 seconds, tap it once to keep talking in the same conversation
+          for up to ten minutes total. About 45 seconds of
+          inactivity will still end the call.
           Leaving the app, a phone call or a lost connection can also interrupt it. If available,
           tap Continue conversation to use recent context or Start fresh to clear it.</p>
       </details>
