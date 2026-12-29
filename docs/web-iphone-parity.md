@@ -17,7 +17,7 @@ Ready for the coordinated combined release from this shared checkout. The articl
 
 The web client and local HTTP session service support one explicit five-minute extension in the last 30 seconds. Hosted WebSocket transport sends the existing EXTEND operation and only offers it when readiness advertises canExtend. A short host still warns without offering an impossible extension.
 
-Tom explicitly approved the runtime change in this chat on December 29. The Vercel route `app/api/session/connect/route.ts` now requests `maxDuration = 660`. This leaves 60 seconds of lifecycle margin around the existing 600-second call maximum. The actual Vercel plan capability remains unverified; provider deployment validation must accept the runtime before promoting the combined release. If rejected, report the blocker without a plan upgrade or silent behavior change. The existing remaining-deadline checks and one-extension backend validation stay in force. The coordinating article-selection thread owns the combined commit/push/deployment after final readiness. Tom also explicitly approved technical cross-thread coordination. No billing, secrets, production environment variables or Cloud Run configuration have been changed by this parity work.
+The Vercel handler uses `maxDuration = 300` on the existing Hobby plan. The staged 660-second proposal was rejected by the provider; Tom then explicitly approved deploying both sets of changes with five-minute web calls. Actual-deadline checks keep the web extension unavailable. Native Cloud Run voice keeps its existing extension. The coordinating article-selection thread owns the combined commit/push/deployment. No billing, secrets, production environment variables or permission changes are included.
 
 ## Final validation
 
@@ -33,4 +33,8 @@ Tom explicitly approved the runtime change in this chat on December 29. The Verc
 
 New web/native clients explicitly advertise 30-story capacity. Older/no-hint voice clients retain a 20-story catalog and can acknowledge it, including personalized ordering from a larger shared pool. Active web voice uses the server-announced order exactly; local profile sorting applies outside that call. The original first three shared headlines remain protected.
 
-The article-selection thread owns the combined commit/push/release. It must validate that Vercel accepts the approved 660-second route runtime before promoting. If the provider rejects it, report the exact blocker without a plan upgrade or silent reduction. Keep billing, credentials and production environment settings unchanged. Live audio/provider behavior and actual ten-minute hosting acceptance remain unverified until separately authorized/verified; the fixture suite establishes client and server logic only.
+The article-selection thread owns the combined commit/push/release using the approved 300-second web handler. Keep billing, credentials and production environment settings unchanged. Live audio/provider behavior remains unverified; the fixture suite establishes client and server logic only.
+
+## Coordinated deployment decision
+
+The staged production deployment of combined commit `f85d974` was rejected because the existing Vercel Hobby plan permits a maximum of 300 seconds. Tom explicitly chose "Deploy both sets with five-minute web calls" in the coordinating article-selection thread. The handler therefore uses `maxDuration = 300`; existing deadline checks suppress the web extension on that host. The native Cloud Run voice service keeps its existing extension. No plan, billing, environment, secrets or permission changes are part of this decision.
