@@ -54,7 +54,7 @@ struct BriefingSettings: View {
                         .accessibilityIdentifier("briefing-minutes")
                 }
                 Section {
-                    Text("The first three headlines stay in place. Your interests, background, region and goals help sort the rest. Your time guides the pace. Calls last up to five minutes. When available, tap Add 5 minutes near the end to keep talking.")
+                    Text("The first three headlines stay in place. Your city or region gets extra priority in the remaining stories, alongside your profession, interests and goals. Local coverage depends on the stories available. Your time guides the pace. Calls last up to five minutes. When available, tap Add 5 minutes near the end to keep talking.")
                         .font(.footnote).foregroundStyle(Color.mutedNews)
                     Text("Your saved preferences stay on this iPhone. Briefing order, time and depth can be shared to guide the voice. OpenAI processes the interview audio. Please avoid sharing sensitive information.")
                         .font(.footnote).foregroundStyle(Color.mutedNews)

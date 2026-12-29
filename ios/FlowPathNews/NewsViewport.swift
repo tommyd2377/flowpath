@@ -134,8 +134,8 @@ struct NewsViewport<Content: View>: View {
             "height": max(1, min(30000, Int(size.height.rounded()))),
             "scrollY": max(0, Int((-top).rounded())), "atTop": top >= -2,
             "atBottom": bottom <= size.height + 2, "hidden": !latestSceneActive,
-            "visibleStoryIds": Array(cards.filter { isVisible($0) }.map(\.id).prefix(20)),
-            "fullyVisibleStoryIds": Array(cards.filter { isVisible($0, fully: true) }.map(\.id).prefix(20)),
+            "visibleStoryIds": Array(cards.filter { isVisible($0) }.map(\.id).prefix(30)),
+            "fullyVisibleStoryIds": Array(cards.filter { isVisible($0, fully: true) }.map(\.id).prefix(30)),
             "visiblePathIds": Array(visiblePaths.map(\.id).prefix(6)),
             "fullyVisiblePathIds": Array(paths.filter { isVisible($0, fully: true) }.map(\.id).prefix(6)),
             "expandedPathIds": Array(visiblePaths.filter(\.expanded).map(\.id).prefix(6)),
@@ -147,7 +147,7 @@ struct NewsViewport<Content: View>: View {
         ]
         if view == "stories" {
             output["storyCatalogId"] = latestDisplay["storyCatalogId"] as? String
-            output["renderedStoryIds"] = Array(cards.map(\.id).prefix(20))
+            output["renderedStoryIds"] = Array(cards.map(\.id).prefix(30))
         }
         // Text is sent only when the complete anchored element is visible. This
         // avoids claiming that an offscreen portion of a long section was read.

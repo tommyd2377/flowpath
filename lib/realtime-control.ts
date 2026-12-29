@@ -56,14 +56,19 @@ export function createRealtimeControl(options: Options): VoiceControl {
     (guide.depth === 'quick' ? 'Lead with essentials in one or two sentences.' : guide.depth === 'deep'
       ? 'Explain causes, evidence and trade-offs when discussing a story.' : 'Briefly explain what happened and why it matters.') +
     ' Let a newer spoken preference override this for this conversation only. Never claim to change saved settings.' : '';
-  // Apply only a complete permutation of this edition. A refresh must never
-  // drop stories, resurrect previous ones, or mutate the shared catalog.
+  // Older installed clients can acknowledge only 20 stories. New clients
+  // explicitly advertise 30. Limit this session, never the shared edition.
   const listStories = options.exploration.listStories && (async (signal?: AbortSignal) => {
     const catalog = await options.exploration.listStories!(signal);
-    if (!guide || guide.order.length !== catalog.items.length) return catalog;
+    const count = Math.min(options.storyLimit ?? 20, catalog.items.length);
+    const bounded = { ...catalog, items: catalog.items.slice(0, count) };
+    if (!guide || guide.order.length !== count) return bounded;
     const ranks = new Map(guide.order.map((id, index) => [id, index]));
-    if (ranks.size !== catalog.items.length || !catalog.items.every(item => ranks.has(item.id))) return catalog;
-    return { ...catalog, items: [...catalog.items].sort((a, b) => ranks.get(a.id)! - ranks.get(b.id)!) };
+    const selected = catalog.items.filter(item => ranks.has(item.id));
+    // A capped client's complete order may include a locally promoted story
+    // from beyond the first 20. Never accept missing IDs from an older edition.
+    if (ranks.size !== count || selected.length !== count) return bounded;
+    return { ...catalog, items: selected.sort((a, b) => ranks.get(a.id)! - ranks.get(b.id)!) };
   });
   let closed = false, configured = false, revision = 0;
   let story: string | undefined, selectedReady = false, selectionFailed = false, selectionContext: object | undefined;

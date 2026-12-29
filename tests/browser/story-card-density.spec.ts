@@ -1,3 +1,4 @@
+import { configureNewsReader, openNews } from './helpers/news-reader';
 import { expect, test, type Page } from '@playwright/test';
 import { emptyDisplay } from '../../lib/visual-contracts';
 import type { CuratedStory } from '../../lib/story-contracts';
@@ -97,9 +98,9 @@ async function openMockBriefing(page: Page) {
     }
     Object.assign(window, { AudioContext: FakeAudioContext, Audio: FakeAudio, RTCPeerConnection: FakePeer });
   });
-  await page.goto('/');
+  await openNews(page);
   await expect(page.locator('.headline-card')).toHaveCount(3);
-  await page.getByRole('button', { name: 'Start conversation' }).click();
+  await page.getByRole('button', { name: /^(Start|Continue) conversation$/ }).first().click();
   await expect.poll(() => page.evaluate(() => (window as unknown as { densityTest: DensityProbe }).densityTest.connected)).toBe(true);
   await page.evaluate(() => (window as unknown as { densityTest: DensityProbe }).densityTest.send({ type: 'research', busy: false, message: '', revision: 0 }));
   await expect(page.locator('main')).toHaveAttribute('data-started', 'true');
@@ -142,6 +143,8 @@ for (const viewport of [{ width: 390, height: 844 }, { width: 320, height: 568 }
     await page.getByRole('button', { name: 'End conversation' }).click();
   });
 }
+
+test.beforeEach(async ({ page }) => { await configureNewsReader(page); });
 
 test('desktop story focus retains the compact context and keyboard target', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 1000 });

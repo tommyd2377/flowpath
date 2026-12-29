@@ -1,7 +1,7 @@
 'use client';
 
 import { Captions, Check, ChevronDown, Mic, Play, Square, X } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { NEWS_VOICES, type NewsVoice } from '@/lib/gpt-live/voices';
 
 type Props = {
@@ -11,9 +11,10 @@ type Props = {
   onCaptions: (enabled: boolean) => void;
   active: boolean;
   micOn: boolean;
+  children?: ReactNode;
 };
 
-export default function VoiceControls({ voice, onVoice, captions, onCaptions, active, micOn }: Props) {
+export default function VoiceControls({ voice, onVoice, captions, onCaptions, active, micOn, children }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
   const audio = useRef<HTMLAudioElement | null>(null);
   const [playing, setPlaying] = useState<NewsVoice | null>(null);
@@ -77,6 +78,7 @@ export default function VoiceControls({ voice, onVoice, captions, onCaptions, ac
             </div>
           ))}
           {failed && <p role="status">Couldn’t play that sample. You can still select a voice.</p>}
+          {children}
         </div>
       </dialog>
     </div>

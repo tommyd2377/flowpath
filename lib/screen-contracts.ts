@@ -1,10 +1,11 @@
 import { z } from 'zod';
 import type { ExplorationDisplay } from './visual-contracts';
+import { MAX_CURATED_STORIES } from './story-contracts';
 
 export const SCREEN_SECTIONS = ['stories', 'StoryOverview', 'PathTrail', 'ScenarioDetail', 'ChoiceCards', 'PathComparison', 'ConversationInsight', 'ResearchUpdate', 'EvidencePanel', 'ContextNote'] as const;
 const SectionSchema = z.enum(SCREEN_SECTIONS);
 export const DetailTargetSchema = z.object({ section: SectionSchema, phrase: z.string().trim().min(4).max(120) }).strict();
-const StoryIdsSchema = z.array(z.string().min(8).max(64)).max(20);
+const StoryIdsSchema = z.array(z.string().min(8).max(64)).max(MAX_CURATED_STORIES);
 const CatalogTargetSchema = z.object({ id: z.string().uuid(), storyIds: StoryIdsSchema.min(1) }).strict();
 export const ScrollArgsSchema = z.object({
   direction: z.enum(['down', 'up', 'next_section', 'previous_section', 'top', 'bottom', 'section']),
@@ -23,8 +24,8 @@ export const ScreenSnapshotSchema = z.object({
   contextKey: z.string().max(240), view: z.enum(['stories', 'exploration']),
   width: z.number().int().min(1).max(30000), height: z.number().int().min(1).max(30000),
   scrollY: z.number().int().nonnegative(), atTop: z.boolean(), atBottom: z.boolean(), hidden: z.boolean(),
-  visibleStoryIds: z.array(z.string().min(8).max(64)).max(20),
-  fullyVisibleStoryIds: z.array(z.string().min(8).max(64)).max(20),
+  visibleStoryIds: StoryIdsSchema,
+  fullyVisibleStoryIds: StoryIdsSchema,
   storyCatalogId: z.string().uuid().optional(), renderedStoryIds: StoryIdsSchema.optional(),
   visibleSections: z.array(SectionSchema).max(10), availableSections: z.array(SectionSchema).max(10),
   visiblePathIds: z.array(z.string().uuid()).max(6).optional(),

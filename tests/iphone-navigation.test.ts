@@ -2,6 +2,15 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { iphoneNavigation, storyReference, unansweredRequest, voiceCheckIn, wantsMoreHeadlines } from '../lib/iphone-navigation';
 
+test('numbered story navigation and references reach story thirty', () => {
+  for (const [phrase, number] of [['Open story 21', 21], ['Show me the twenty-first story', 21], ['Open article twenty five', 25], ['Open story thirty', 30], ['Open the thirtieth article', 30]] as const) {
+    assert.deepEqual(iphoneNavigation(phrase), { name: 'choose_story', args: { number } });
+  }
+  assert.equal(storyReference('What changed in article twenty five?'), 25);
+  assert.equal(storyReference('Tell me about the twenty-first story'), 21);
+  assert.equal(iphoneNavigation('Open story 31'), undefined);
+});
+
 test('bare back keeps its destination contextual and respects negations', () => {
   for (const phrase of ['go back', 'Can you go back?', 'Oh, what happened? Can you go back?']) {
     assert.deepEqual(iphoneNavigation(phrase), { name: 'go_back', args: {} });
@@ -122,7 +131,7 @@ test('recognizes numbered story requests and conversational scrolling', () => {
   }
   assert.deepEqual(iphoneNavigation('Just scroll down'), { name: 'scroll_page', args: { direction: 'down' } });
   assert.deepEqual(iphoneNavigation('Scroll back to the top'), { name: 'scroll_page', args: { direction: 'top' } });
-  for (const phrase of ['hey', 'do not open number five', 'should I open story 5', 'open story 5 and explain it', 'open number 21']) {
+  for (const phrase of ['hey', 'do not open number five', 'should I open story 5', 'open story 5 and explain it', 'open number 31']) {
     assert.equal(iphoneNavigation(phrase), undefined, phrase);
   }
 });

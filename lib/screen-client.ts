@@ -1,5 +1,6 @@
 import { SCREEN_SECTIONS, catalogScreenReady, limitVisibleContent, pathScreenReady, screenContextKey, type ScreenReport, type ScreenRequest } from './screen-contracts';
 import type { ExplorationDisplay } from './visual-contracts';
+import { MAX_CURATED_STORIES } from './story-contracts';
 
 type Section = typeof SCREEN_SECTIONS[number];
 function pageGeometry() {
@@ -12,15 +13,15 @@ function pageGeometry() {
 }
 function contentElements() {
   const root = document.querySelector('.dashboard-view:not([aria-hidden="true"])');
-  const sections = Array.from(root?.querySelectorAll<HTMLElement>('.news-section, [data-motion-section]') ?? [])
-    .filter(element => !element.closest('[aria-hidden="true"], [inert]') && element.getBoundingClientRect().height > 0)
+  const allSections = Array.from(root?.querySelectorAll<HTMLElement>('.news-section, [data-motion-section]') ?? [])
     .map(element => ({ element, name: (element.matches('.news-section') ? 'stories' : element.dataset.motionSection) as Section }))
     .filter(item => SCREEN_SECTIONS.includes(item.name));
+  const sections = allSections.filter(({ element }) => !element.closest('[aria-hidden="true"], [inert]') && element.getBoundingClientRect().height > 0);
   const cards = Array.from(root?.querySelectorAll<HTMLElement>('[data-story-id]') ?? [])
     .filter(element => !element.closest('[aria-hidden="true"], [inert]') && element.getBoundingClientRect().height > 0);
   const paths = Array.from(root?.querySelectorAll<HTMLElement>('.possibility-card[data-path-id], .scenario-detail[data-path-id]') ?? [])
     .filter(element => !element.closest('[aria-hidden="true"], [inert]') && element.getBoundingClientRect().height > 0);
-  return { sections, cards, paths };
+  return { sections, cards, paths, allSections };
 }
 
 function visibleDetails(element: HTMLElement, area: ReturnType<typeof pageGeometry>) {
@@ -34,7 +35,7 @@ function visibleDetails(element: HTMLElement, area: ReturnType<typeof pageGeomet
 
 export function readScreen(display: ExplorationDisplay | null): ScreenReport['screen'] {
   const area = pageGeometry();
-  const { sections, cards, paths } = contentElements();
+  const { sections, cards, paths, allSections } = contentElements();
   const visible = (element: HTMLElement, fully = false) => {
     const box = element.getBoundingClientRect();
     return box.right > 0 && box.left < area.width && (fully
@@ -87,9 +88,9 @@ export function readScreen(display: ExplorationDisplay | null): ScreenReport['sc
     scrollY: Math.max(0, Math.round(window.scrollY)), atTop: window.scrollY <= 2,
     atBottom: window.scrollY + window.innerHeight >= document.documentElement.scrollHeight - 2,
     hidden: document.visibilityState === 'hidden',
-    ...(storyCatalogId ? { storyCatalogId, renderedStoryIds: cards.map(card => card.dataset.storyId!).slice(0, 20) } : {}),
-    visibleStoryIds: cards.filter(card => visible(card)).map(card => card.dataset.storyId!).slice(0, 20),
-    fullyVisibleStoryIds: cards.filter(card => visible(card, true)).map(card => card.dataset.storyId!).slice(0, 20),
+    ...(storyCatalogId ? { storyCatalogId, renderedStoryIds: cards.map(card => card.dataset.storyId!).slice(0, MAX_CURATED_STORIES) } : {}),
+    visibleStoryIds: cards.filter(card => visible(card)).map(card => card.dataset.storyId!).slice(0, MAX_CURATED_STORIES),
+    fullyVisibleStoryIds: cards.filter(card => visible(card, true)).map(card => card.dataset.storyId!).slice(0, MAX_CURATED_STORIES),
     visiblePathIds: paths.filter(path => visible(path)).map(path => path.dataset.pathId!).slice(0, 6),
     fullyVisiblePathIds: paths.filter(path => visible(path, true)).map(path => path.dataset.pathId!).slice(0, 6),
     focusedStoryId: focused(visibleCards)?.dataset.storyId ?? null,
@@ -98,7 +99,7 @@ export function readScreen(display: ExplorationDisplay | null): ScreenReport['sc
     busy: document.querySelector('.exploration-section')?.getAttribute('aria-busy') === 'true',
     expandedPathIds: visiblePaths.filter(path => path.dataset.expanded === 'true').map(path => path.dataset.pathId!).slice(0, 6),
     visibleSections: sections.filter(item => visible(item.element)).map(item => item.name),
-    availableSections: sections.map(item => item.name),
+    availableSections: [...new Set(allSections.map(item => item.name))],
     visibleContent: limitVisibleContent(visibleContent),
   };
 }
@@ -156,6 +157,12 @@ export async function handleScreenRequest(request: ScreenRequest, getDisplay: ()
     }
   }
   if (!request.scroll) return report('ok');
+  if (request.scroll.section) {
+    window.dispatchEvent(new CustomEvent('news-section', { detail: request.scroll.section }));
+    await new Promise(resolve => window.setTimeout(resolve, 80));
+    if (signal.aborted) return null;
+    if (screenContextKey(getDisplay()) !== request.contextKey) return report('view_changed');
+  }
   // Cancel a delayed automatic spotlight scroll before honoring manual navigation.
   window.dispatchEvent(new Event('voice-scroll'));
   // Hover/spotlight collapse changes the document height. Let it settle before

@@ -147,6 +147,17 @@ test('story selection carries the opening flag only when explicitly supplied', a
   await service.DELETE(request('DELETE'));
 });
 
+test('unsupported story capacity is rejected before any provider request', async () => {
+  const h = setup();
+  for (const limit of ['0', '21', '31', '30.0', 'invalid']) {
+    const offer = request('POST');
+    offer.headers.set('x-news-mode', 'single_card');
+    offer.headers.set('x-news-story-limit', limit);
+    assert.equal((await h.service.POST(offer)).status, 400);
+  }
+  assert.equal(h.creates().length, 0);
+});
+
 test('interview settings and actions reach only the interview control', async () => {
   const actions: string[] = [];
   let configured: import('../lib/voice-tools').VoiceControlOptions | undefined;
@@ -165,10 +176,12 @@ test('interview settings and actions reach only the interview control', async ()
   const offer = request('POST');
   offer.headers.set('x-voice-installation', '805870b3-5892-4b81-aa00-fd65029ee606');
   offer.headers.set('x-news-mode', 'single_card');
+  offer.headers.set('x-news-story-limit', '30');
   offer.headers.set('x-news-diagnostics', 'true');
   offer.headers.set('x-news-briefing', JSON.stringify({ mode: 'interview' }));
   assert.equal((await service.POST(offer)).status, 200);
   assert.deepEqual(configured?.briefing, { mode: 'interview' });
+  assert.equal(configured?.storyLimit, 30);
   assert.equal(configured?.diagnostics, false);
   assert.match(providerInstructions, /interviewer/i);
   assert.match(providerInstructions, /shown for their review/i);

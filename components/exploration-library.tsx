@@ -186,8 +186,8 @@ const ResearchUpdate = defineComponent({
 
 const EvidencePanel = defineComponent({
   name: 'EvidencePanel', description: 'The established reporting behind the exploration, with clickable source attribution.',
-  props: z.object({ facts: z.array(Fact), uncertainties: z.array(z.string()), sources: z.array(Source) }),
-  component: ({ props }) => <details className="evidence-panel"><summary><span>Reporting &amp; sources</span><span>{props.sources.length} {props.sources.length === 1 ? 'source' : 'sources'}<ChevronRight size={14} aria-hidden="true" /></span></summary>
+  props: z.object({ facts: z.array(Fact), uncertainties: z.array(z.string()), sources: z.array(Source), open: z.boolean().optional() }),
+  component: ({ props }) => <details className="evidence-panel" open={props.open}><summary><span>Reporting &amp; sources</span><span>{props.sources.length} {props.sources.length === 1 ? 'source' : 'sources'}<ChevronRight size={14} aria-hidden="true" /></span></summary>
     <div className="evidence-content"><FactList facts={props.facts} sources={props.sources} />
       {props.uncertainties.length > 0 && <div className="uncertainty-note"><h4>What remains uncertain</h4><TextList items={props.uncertainties} compact /></div>}
       <SourceLinks sources={props.sources} />

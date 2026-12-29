@@ -22,18 +22,18 @@ export default function InformationPage({ title, children }: { title: string; ch
           <Image src={icon} alt="" width={40} height={40} unoptimized />
           <span>FlowPath <strong>News</strong></span>
         </Link>
-        <nav aria-label="iPhone information">
+        <nav aria-label="FlowPath News information">
           <Link href="/support" aria-current={title === 'Support' ? 'page' : undefined}>Support</Link>
           <Link href="/privacy" aria-current={title === 'Privacy policy' ? 'page' : undefined}>Privacy</Link>
         </nav>
       </header>
       <main>
-        <div className={styles.eyebrow}>FlowPath News for iPhone</div>
+        <div className={styles.eyebrow}>FlowPath News · Web &amp; iPhone</div>
         <h1>{title}</h1>
         {children}
       </main>
       <footer>
-        <Link href="/support">iPhone support</Link>
+        <Link href="/support">Support</Link>
         <Link href="/privacy">Privacy policy</Link>
       </footer>
     </div>

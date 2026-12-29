@@ -93,7 +93,7 @@ public final class VoiceSocket {
 
     public func request(_ operation: String, body: String? = nil, voice: String? = nil, captions: Bool? = nil,
                         newsMode: String? = nil, diagnostics: Bool = false, briefing: [String: Any]? = nil,
-                        continuation: [String: Any]? = nil) async throws -> Response {
+                        continuation: [String: Any]? = nil, storyLimit: Int? = nil) async throws -> Response {
         guard !closed, !ending || operation == "DELETE" else { throw VoiceSocketError.connection }
         guard ["GET", "POST", "DELETE", "STORY", "ACTION", "SCREEN", "EVENTS", "EXTEND"].contains(operation),
               body.map({ $0.utf16.count <= 32_768 }) ?? true else { throw VoiceSocketError.connection }
@@ -107,6 +107,7 @@ public final class VoiceSocket {
         if let captions { frame["captions"] = captions }
         if operation == "POST", let newsMode {
             frame["newsMode"] = newsMode
+            if let storyLimit { frame["storyLimit"] = storyLimit }
             if diagnostics { frame["diagnostics"] = true }
             if let briefing { frame["briefing"] = briefing }
             if let continuation { frame["continuation"] = continuation }

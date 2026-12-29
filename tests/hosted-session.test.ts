@@ -230,9 +230,10 @@ test('hosted iPhone mode and diagnostics are forwarded only when explicitly sele
       shutdown: async () => true,
     } as unknown as ReturnType<typeof createSessionService>;
     const done = serveHostedSession(socket as unknown as WebSocket, { origin: 'https://flowpathapp.com', service, claim: async () => async () => {} });
-    socket.emit('message', Buffer.from(JSON.stringify({ id: randomUUID(), operation: 'POST', sessionId: randomUUID(), installationId: randomUUID(), body: offer, ...(newsMode ? { newsMode } : {}), diagnostics, briefing })), false);
+    socket.emit('message', Buffer.from(JSON.stringify({ id: randomUUID(), operation: 'POST', sessionId: randomUUID(), installationId: randomUUID(), body: offer, ...(newsMode ? { newsMode, storyLimit: 30 } : {}), diagnostics, briefing })), false);
     await new Promise<void>(resolve => setImmediate(resolve));
     assert.equal(received?.headers.get('x-news-mode'), newsMode ?? null);
+    assert.equal(received?.headers.get('x-news-story-limit'), newsMode ? '30' : null);
     assert.equal(received?.headers.get('x-news-diagnostics'), newsMode && diagnostics && briefing?.mode !== 'interview' ? 'true' : null);
     assert.deepEqual(JSON.parse(received?.headers.get('x-news-briefing') ?? 'null'), briefing ?? null);
     assert.equal(socket.sent.length, 1);

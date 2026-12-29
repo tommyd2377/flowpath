@@ -1,4 +1,7 @@
 import type { ScrollArgs } from './screen-contracts';
+import { MAX_CURATED_STORIES } from './story-contracts';
+
+const numberToken = '#?(?:twenty(?:[- ](?:one|two|three|four|five|six|seven|eight|nine|first|second|third|fourth|fifth|sixth|seventh|eighth|ninth))?|[a-z0-9]+)';
 
 // Spoken requests to hear headlines need a substantive answer after any
 // navigation, even when the model omits continueDiscussion.
@@ -13,7 +16,7 @@ export function wantsMoreHeadlines(transcript: string): boolean {
 
 // Reuse the same numbered-story vocabulary for questions and direct commands.
 export function storyReference(text: string) {
-  const matches = [...text.toLowerCase().matchAll(/\b(?:(?:story|article|headline) (?:number )?(#?[a-z0-9]+)|([a-z]+)(?= (?:story|article|headline)\b))\b/g)];
+  const matches = [...text.toLowerCase().matchAll(new RegExp(`\\b(?:(?:story|article|headline) (?:number )?(${numberToken})|(${numberToken})(?= (?:story|article|headline)\\b))\\b`, 'g'))];
   const numbers = matches.flatMap(match => {
     const command = iphoneNavigation('open story ' + (match[1] ?? match[2]));
     return command?.name === 'choose_story' && command.args.number ? [command.args.number] : [];
@@ -70,13 +73,15 @@ export function iphoneNavigation(transcript: string): Navigation | undefined {
   if (/^(?:let me|i(?:'d like| want) to|i'll) (?:just )?(?:read|browse|look (?:around|through|at)|scroll through)(?: (?:some |the |all |other |these |more )*(?:articles|stories|headlines|list|briefing))?(?: (?:on my own|by myself|for myself|in peace|for a (?:minute|bit)|before i (?:pick|choose) one))*$/.test(words)) {
     return { name: 'browse', args: {} };
   }
-  const numberMatch = /^(?:open(?: up)?|go to|take me to|show(?: me)?) (?:the )?(?:(?:story|article|number) )?(#?[a-z0-9]+)(?: (?:story|article))?$/.exec(words);
+  const numberMatch = new RegExp(`^(?:open(?: up)?|go to|take me to|show(?: me)?) (?:the )?(?:(?:story|article|number) )?(${numberToken})(?: (?:story|article))?$`).exec(words);
   if (numberMatch) {
     const names = ['one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve', 'thirteen', 'fourteen', 'fifteen', 'sixteen', 'seventeen', 'eighteen', 'nineteen', 'twenty'];
     const ordinals = ['first', 'second', 'third', 'fourth', 'fifth', 'sixth', 'seventh', 'eighth', 'ninth', 'tenth', 'eleventh', 'twelfth', 'thirteenth', 'fourteenth', 'fifteenth', 'sixteenth', 'seventeenth', 'eighteenth', 'nineteenth', 'twentieth'];
-    const token = numberMatch[1].replace(/^#/, '');
+    names.push(...names.slice(0, 9).map(name => 'twenty ' + name), 'thirty');
+    ordinals.push(...ordinals.slice(0, 9).map(name => 'twenty ' + name), 'thirtieth');
+    const token = numberMatch[1].replace(/^#/, '').replace(/-/g, ' ');
     const number = /^\d{1,2}$/.test(token) ? Number(token) : Math.max(names.indexOf(token), ordinals.indexOf(token)) + 1;
-    if (number >= 1 && number <= 20) return { name: 'choose_story', args: { number } };
+    if (number >= 1 && number <= MAX_CURATED_STORIES) return { name: 'choose_story', args: { number } };
   }
   if (/^open(?: up)? (?:it|this|that|this one|that one|the story|the article|this story|that story|this article|that article)$/.test(words)
     || /^(?:(?:bring|pull) (?:it|that|this) up|show me (?:the |that )(?:story|article))$/.test(words)) {

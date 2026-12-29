@@ -13,7 +13,7 @@ export const VoiceContinuationSchema = z.object({
     storyId,
     insight: InsightSchema.optional(),
     research: ResearchDisplaySchema.optional(),
-  }).strict().refine(value => Buffer.byteLength(JSON.stringify(value)) <= 12_000).optional(),
-}).strict().refine(value => Buffer.byteLength(value.history.map(item => item.text).join(''), 'utf8') <= 6400);
+  }).strict().refine(value => new TextEncoder().encode(JSON.stringify(value)).length <= 12_000).optional(),
+}).strict().refine(value => new TextEncoder().encode(value.history.map(item => item.text).join('')).length <= 6400);
 
 export type VoiceContinuation = z.infer<typeof VoiceContinuationSchema>;

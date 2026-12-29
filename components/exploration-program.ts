@@ -24,7 +24,9 @@ function literal(value: unknown) {
   return JSON.stringify(value).replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029');
 }
 
-export function buildExplorationProgram(display: ExplorationDisplay) {
+export type NewsPanel = 'story' | 'answer' | 'sources';
+
+export function buildExplorationProgram(display: ExplorationDisplay, panel?: NewsPanel) {
   const exploration = record(display.exploration);
   const research = record(display.research);
   const snapshotResult = EventSnapshotSchema.safeParse(display.storyResearch?.snapshot ?? exploration.snapshot);
@@ -44,6 +46,11 @@ export function buildExplorationProgram(display: ExplorationDisplay) {
   const definitions: string[] = [];
   const references: string[] = [];
   const add = (name: string, args: unknown[], ref = name) => {
+    if (panel) {
+      const allowed = panel === 'story' ? ['StoryOverview', 'ContextNote']
+        : panel === 'answer' ? [display.insight ? 'ConversationInsight' : 'ResearchUpdate'] : ['EvidencePanel'];
+      if (!allowed.includes(name) || (name === 'ContextNote' && !['StorySignificance', 'StoryResearchFailure'].includes(ref))) return;
+    }
     const statementId = ref[0].toLowerCase() + ref.slice(1);
     references.push(statementId);
     definitions.push(`${statementId} = ${name}(${args.map(literal).join(', ')})`);
@@ -53,7 +60,7 @@ export function buildExplorationProgram(display: ExplorationDisplay) {
     snapshot?.summary || text(exploration.summary) || preview?.summary || preview?.whyItMatters || '',
     display.headline?.publisher || '', snapshot?.capturedAt || '',
     snapshot ? 'Reported context' : 'Initial reporting',
-    display.headline?.id || 'story', focused, display.headline?.publishedAt || '']);
+    display.headline?.id || 'story', panel ? false : focused, display.headline?.publishedAt || '']);
   const providerSources = preview?.contextSources.filter(source => source.title === 'FairGazette' && /^https:\/\/fairgazette\.com\/s\//.test(source.url)) ?? [];
 
   if (preview?.whyItMatters && preview.whyItMatters !== preview.summary) {
@@ -87,13 +94,15 @@ export function buildExplorationProgram(display: ExplorationDisplay) {
   if (boundary) add('ContextNote', ['A place to pause', boundary], 'PathBoundary');
 
   if (display.storyResearch?.phase === 'failed') {
-    add('ContextNote', ['The possibility map is unavailable', snapshot
+    add('ContextNote', [panel ? 'More context is unavailable' : 'The possibility map is unavailable', panel
+      ? 'We couldn’t finish gathering more context. The initial reporting is still available.' : snapshot
       ? 'The reporting is ready to explore. We couldn’t finish the possibility map; you can keep discussing this context or return to all stories.'
       : 'We couldn’t finish the deeper research. The initial reporting is still available; you can keep discussing it or return to all stories.', false], 'StoryResearchFailure');
   }
 
 
   const researchSources = sources(research.sources);
+  const followUpSources = panel ? researchSources.map(source => ({ ...source, id: 'followup-' + source.id })) : [];
   if (research.kind === 'web_research') {
     const findings = Array.isArray(research.findings) ? research.findings.slice(0, 8).map(item => ({
       text: researchText(record(item).text), sourceIds: strings(record(item).sourceIds, 8),
@@ -107,18 +116,21 @@ export function buildExplorationProgram(display: ExplorationDisplay) {
   })) : [];
   const credits = providerSources.map((source, index) => ({ ...source, id: `provider-${index}`, domain: new URL(source.url).hostname }));
   if (snapshot) {
-    const combined = [...sources(snapshot.sources), ...sources([...providerReports, ...credits])];
-    add('EvidencePanel', [snapshot.facts, snapshot.uncertainties, combined.filter((source, index) => combined.findIndex(other => other.url === source.url) === index)]);
+    const combined = [...sources(snapshot.sources), ...sources([...providerReports, ...credits]), ...followUpSources];
+    add('EvidencePanel', [snapshot.facts, snapshot.uncertainties, combined.filter((source, index) => combined.findIndex(other => other.url === source.url) === index), Boolean(panel)]);
   } else if (preview) {
     const reports = preview.headlines.slice(0, providerSources.length ? 90 : 6).map((headline, index) => ({
       source: { id: `report-${index}`, title: headline.title, url: headline.googleNewsUrl, domain: new URL(headline.googleNewsUrl).hostname },
       text: [headline.publisher, headline.publishedAt ? new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }).format(new Date(headline.publishedAt)) : ''].filter(Boolean).join(' · ') + `: ${headline.title}`,
     }));
-    const previewSources = sources([...reports.map(report => report.source), ...preview.contextSources.map((source, index) => ({ ...source, id: `context-${index}`, domain: new URL(source.url).hostname }))]);
+    const previewSources = sources([...reports.map(report => report.source), ...preview.contextSources.map((source, index) => ({ ...source, id: `context-${index}`, domain: new URL(source.url).hostname })), ...followUpSources])
+      .filter((source, index, list) => list.findIndex(other => other.url === source.url) === index);
     const sourceIds = new Set(previewSources.map(source => source.id));
-    add('EvidencePanel', [providerSources.length ? [] : reports.filter(report => sourceIds.has(report.source.id)).map(report => ({ text: report.text, sourceIds: [report.source.id] })), [], previewSources]);
+    add('EvidencePanel', [providerSources.length ? [] : reports.filter(report => sourceIds.has(report.source.id)).map(report => ({ text: report.text, sourceIds: [report.source.id] })), [], previewSources, Boolean(panel)]);
   } else if (sources(exploration.sources).length) {
-    add('EvidencePanel', [[], [], sources(exploration.sources)]);
+    add('EvidencePanel', [[], [], sources([...sources(exploration.sources), ...followUpSources]), Boolean(panel)]);
+  } else if (panel === 'sources') {
+    add('EvidencePanel', [[], [], researchSources, true]);
   }
 
   return `root = ExplorationCanvas([${references.join(', ')}])\n${definitions.join('\n')}`;

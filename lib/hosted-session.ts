@@ -17,11 +17,13 @@ const Frame = z.object({
   voice: z.string().regex(/^[a-z]{1,20}$/).optional(),
   captions: z.boolean().optional(),
   newsMode: z.literal('single_card').optional(),
+  storyLimit: z.union([z.literal(20), z.literal(30)]).optional(),
   diagnostics: z.boolean().optional(),
   briefing: BriefingGuidanceSchema.optional(),
   continuation: VoiceContinuationSchema.optional(),
   body: z.string().max(32_768).optional(),
 }).strict().refine(frame => !frame.briefing || (frame.operation === 'POST' && frame.newsMode === 'single_card'))
+  .refine(frame => !frame.storyLimit || (frame.operation === 'POST' && frame.newsMode === 'single_card'))
   .refine(frame => !frame.continuation || (frame.operation === 'POST' && frame.newsMode === 'single_card' && frame.briefing?.mode !== 'interview'));
 const Cancel = z.object({ cancel: z.string().uuid() }).strict();
 type Service = ReturnType<typeof createSessionService>;
@@ -145,6 +147,7 @@ export function serveHostedSession(socket: WebSocket, options: {
         ...(operation === 'POST' && frame.voice ? { 'x-news-voice': frame.voice } : {}),
         ...(operation === 'POST' && frame.captions ? { 'x-news-captions': 'true' } : {}),
         ...(operation === 'POST' && frame.newsMode === 'single_card' ? { 'x-news-mode': 'single_card' } : {}),
+        ...(operation === 'POST' && frame.storyLimit ? { 'x-news-story-limit': String(frame.storyLimit) } : {}),
         ...(operation === 'POST' && frame.newsMode === 'single_card' && frame.briefing?.mode !== 'interview' && frame.diagnostics ? { 'x-news-diagnostics': 'true' } : {}),
         ...(operation === 'POST' && frame.newsMode === 'single_card' && frame.briefing ? { 'x-news-briefing': JSON.stringify(frame.briefing) } : {}),
         'content-type': operation === 'POST' ? 'application/sdp' : 'application/json',

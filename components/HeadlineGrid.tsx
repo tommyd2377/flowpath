@@ -19,6 +19,7 @@ type Props = {
   error: string;
   onRefresh: () => void;
   onSelect: (headline: HeadlineItem) => void;
+  voiceActive?: boolean;
 };
 
 function formatDate(value: string | null) {
@@ -31,12 +32,18 @@ function sameStoryText(left: string | undefined, right: string | undefined) {
   return normalize(left) === normalize(right);
 }
 
-export default function HeadlineGrid({ headlines, selectedHeadlineId, spotlightStoryId, loading, catalog, storyCatalogId, error, onRefresh, onSelect }: Props) {
+export default function HeadlineGrid({ headlines, selectedHeadlineId, spotlightStoryId, loading, catalog, storyCatalogId, error, onRefresh, onSelect, voiceActive = false }: Props) {
   const filling = catalog?.complete === false;
   const reduced = useReducedMotion();
   const grid = useRef<HTMLDivElement>(null);
   const [hovered, setHovered] = useCardHover();
   const [focused, setFocused] = useState<string | null>(null);
+  const [preview, setPreview] = useState<string | null>(null);
+  const press = useRef<{ x: number; y: number; timer: ReturnType<typeof setTimeout> } | null>(null);
+  const held = useRef(false);
+  const touchPointer = useRef(false);
+  const endPreview = () => { if (press.current) clearTimeout(press.current.timer); press.current = null; setPreview(null); };
+  useEffect(() => () => { if (press.current) clearTimeout(press.current.timer); }, []);
   const refreshAt = catalog?.nextRefreshAt ? Date.parse(catalog.nextRefreshAt) : 0;
   const [clock, setClock] = useState(Date.now);
   const busy = loading || filling;
@@ -66,7 +73,7 @@ export default function HeadlineGrid({ headlines, selectedHeadlineId, spotlightS
         {loading && headlines.length === 0
           ? Array.from({ length: 6 }, (_, index) => <div key={index} className="headline-card headline-skeleton" aria-hidden="true" />)
           : headlines.map((headline, index) => {
-            const expanded = spotlightStoryId ? spotlightStoryId === headline.id : hovered === headline.id || focused === headline.id;
+            const expanded = spotlightStoryId ? spotlightStoryId === headline.id : preview === headline.id || hovered === headline.id || focused === headline.id;
             const context = catalog?.curated === false
               ? headline.summary !== headline.title ? headline.summary : ''
               : headline.whyItMatters || headline.summary;
@@ -83,12 +90,25 @@ export default function HeadlineGrid({ headlines, selectedHeadlineId, spotlightS
               data-spotlight={spotlightStoryId === headline.id}
               data-expanded={expanded}
               onHoverStart={() => setHovered(headline.id)} onHoverEnd={() => setHovered(null)}
-              onFocus={() => setFocused(headline.id)} onBlur={() => setFocused(null)}
+              onFocus={() => { if (!touchPointer.current) setFocused(headline.id); }} onBlur={() => setFocused(null)}
+              onKeyDown={() => { touchPointer.current = false; setFocused(headline.id); }}
               aria-current={spotlightStoryId === headline.id ? true : undefined}
               key={headline.id}
               type="button"
               aria-pressed={selectedHeadlineId === headline.id}
-              onClick={() => onSelect(headline)}
+              onPointerDown={event => {
+                touchPointer.current = event.pointerType !== 'mouse';
+                held.current = false;
+                if (voiceActive || event.pointerType === 'mouse') return;
+                endPreview();
+                const { clientX: x, clientY: y } = event;
+                press.current = { x, y, timer: setTimeout(() => { held.current = true; setPreview(headline.id); }, 350) };
+              }}
+              onPointerMove={event => { if (press.current && Math.hypot(event.clientX - press.current.x, event.clientY - press.current.y) > 10) endPreview(); }}
+              onPointerUp={() => { endPreview(); if (touchPointer.current) setFocused(null); setTimeout(() => { held.current = false; }, 0); }}
+              onPointerCancel={() => { endPreview(); setFocused(null); held.current = false; }}
+              onContextMenu={event => { if (held.current) event.preventDefault(); }}
+              onClick={event => { if (held.current) { event.preventDefault(); held.current = false; return; } onSelect(headline); }}
             >
               <span className="headline-kicker"><span>{String(index + 1).padStart(2, '0')} <span aria-hidden="true">/</span> {headline.scope === 'us' ? 'U.S. AFFAIRS' : headline.scope === 'both' ? 'U.S. & WORLD' : 'GLOBAL AFFAIRS'}</span><ArrowUpRight size={14} aria-hidden="true" /></span>
               <motion.span layout={reduced ? false : 'position'} layoutId={reduced ? undefined : `story-title-${headline.id}`} className="headline-title">{headline.title}</motion.span>

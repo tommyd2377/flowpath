@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef } from "react";
+import { readableAccent } from '@/lib/news-appearance';
 
 export type VoicePhase =
   | "idle"
@@ -14,12 +15,16 @@ type WaveformProps = {
   phase: VoicePhase;
   inputAnalyser: AnalyserNode | null;
   outputAnalyser: AnalyserNode | null;
+  accent?: string;
+  dark?: boolean;
 };
 
 export default function Waveform({
   phase,
   inputAnalyser,
   outputAnalyser,
+  accent = '#477aff',
+  dark = true,
 }: WaveformProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const audioRef = useRef({ phase, inputAnalyser, outputAnalyser });
@@ -64,13 +69,13 @@ export default function Waveform({
       palette.width = canvas.width;
       palette.height = 1;
       const gradient = paletteContext.createLinearGradient(0, 0, width * dpr, 0);
-      gradient.addColorStop(0, "rgba(57, 102, 255, 0)");
-      gradient.addColorStop(0.13, "rgba(57, 102, 255, 0.32)");
-      gradient.addColorStop(0.36, "#3966ff");
-      gradient.addColorStop(0.5, "#dbe5ff");
-      gradient.addColorStop(0.64, "#7d9bff");
-      gradient.addColorStop(0.87, "rgba(57, 102, 255, 0.32)");
-      gradient.addColorStop(1, "rgba(57, 102, 255, 0)");
+      gradient.addColorStop(0, accent + '00');
+      gradient.addColorStop(0.13, accent + '52');
+      gradient.addColorStop(0.36, accent);
+      gradient.addColorStop(0.5, readableAccent(accent, dark));
+      gradient.addColorStop(0.64, accent);
+      gradient.addColorStop(0.87, accent + '52');
+      gradient.addColorStop(1, accent + '00');
       paletteContext.fillStyle = gradient;
       paletteContext.fillRect(0, 0, palette.width, 1);
       const pattern = context.createPattern(palette, "repeat-y");
@@ -151,7 +156,7 @@ export default function Waveform({
         context.beginPath();
         context.globalAlpha = isError ? (isMain ? 0.4 : 0.04) : isMain ? 0.95 : 0.12;
         context.lineWidth = isMain ? 1.45 : 0.85;
-        context.shadowColor = "rgba(57, 102, 255, 0.3)";
+        context.shadowColor = accent + '4d';
         context.shadowBlur = isMain ? 7 : 0;
 
         for (let i = 0; i <= pointCount; i += 1) {
@@ -189,7 +194,7 @@ export default function Waveform({
       window.removeEventListener("resize", resize);
       motionQuery.removeEventListener("change", onMotionChange);
     };
-  }, []);
+  }, [accent, dark]);
 
   return (
     <canvas

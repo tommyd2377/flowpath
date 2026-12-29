@@ -300,7 +300,7 @@ final class NewsVoice: ObservableObject {
         #endif
         connection.start(installationID: installationID, voice: voice, captions: captions,
                          newsMode: "single_card", diagnostics: diagnostics, briefing: briefing,
-                         continuation: interview ? nil : next.memory.continuation(resuming: next.resuming, display: display))
+                         continuation: interview ? nil : next.memory.continuation(resuming: next.resuming, display: display), storyLimit: 30)
     }
 
     private func recordExtension(_ event: IssueEvent) {

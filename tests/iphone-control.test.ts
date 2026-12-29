@@ -14,12 +14,12 @@ const catalog: StoryCatalogResponse = {
   items: FIXTURE_HEADLINES.map(headline => ({ ...headline, summary: headline.title, whyItMatters: 'A possible development.', scope: 'both', headlines: [headline], contextSources: [] })),
 };
 
-async function setup(options: { singleCard?: boolean; diagnostics?: boolean; overrides?: Partial<ExplorationBackend>; output?: unknown[]; secondOutput?: unknown[]; briefing?: import('../lib/briefing-guidance').BriefingGuidance } = {}) {
+async function setup(options: { singleCard?: boolean; storyLimit?: 20 | 30; diagnostics?: boolean; overrides?: Partial<ExplorationBackend>; output?: unknown[]; secondOutput?: unknown[]; briefing?: import('../lib/briefing-guidance').BriefingGuidance } = {}) {
   const socket = new FakeLiveSocket();
   const events: VoiceStatus[] = [];
   const requests: Record<string, unknown>[] = [];
   const control = createRealtimeControl({ callId: 'live_fixture', apiKey: 'synthetic', installationId: 'fixture',
-    briefing: options.briefing, singleCard: options.singleCard ?? true, diagnostics: options.diagnostics ?? true, onFatal() {},
+    briefing: options.briefing, storyLimit: options.storyLimit, singleCard: options.singleCard ?? true, diagnostics: options.diagnostics ?? true, onFatal() {},
     socketFactory: () => socket as unknown as WebSocket,
     fetch: async (_url, init) => {
       requests.push(JSON.parse(String(init?.body)));
@@ -56,6 +56,40 @@ function confirm(h: Harness, request: ScreenRequest, view: ScreenSnapshot['view'
   return h.control.reportScreen?.({ requestId: request.requestId, outcome: 'ok', screen: snapshot(request, view, overrides) });
 }
 const turns = async () => { await flushLive(); await flushLive(); };
+
+test('old 20-cap and updated 30-cap clients both confirm a 30-story edition before voice opens', async t => {
+  const edition = { ...catalog, items: Array.from({ length: 30 }, (_, i) => ({ ...catalog.items[0], id: `capacity-story-${i}`, title: `Development ${i}` })) };
+  for (const storyLimit of [undefined, 20, 30] as const) {
+    const count = storyLimit ?? 20;
+    const h = await setup({ storyLimit, overrides: { listStories: async () => edition } });
+    t.after(() => h.control.close());
+    h.control.act?.({ type: 'start_briefing' }); await turns();
+    const request = lastRequest(h);
+    assert.equal(request.catalog?.storyIds.length, count);
+    assert.equal(latestView(h).stories?.length, count);
+    assert.equal(h.socket.sent.filter(event => event.type === 'session.commentary.append').length, 0);
+    const ids = request.catalog!.storyIds;
+    assert.equal(confirm(h, request, 'stories', { storyCatalogId: request.catalog!.id, renderedStoryIds: ids,
+      visibleStoryIds: [ids[0]], fullyVisibleStoryIds: [ids[0]] }), true);
+    await turns();
+    assert.equal(h.socket.sent.filter(event => event.type === 'session.commentary.append').length, 1);
+    assert.equal(edition.items.length, 30, 'the shared edition stays intact');
+  }
+});
+
+test('an older personalized client can promote a story beyond twenty without losing its complete order', async t => {
+  const edition = { ...catalog, items: Array.from({ length: 30 }, (_, i) => ({ ...catalog.items[0], id: `capacity-story-${i}`, title: `Development ${i}` })) };
+  const order = [...edition.items.slice(0, 3), edition.items[29], ...edition.items.slice(3, 19)].map(item => item.id);
+  const h = await setup({ briefing: { mode: 'personalized', depth: 'deep', minutes: 5, order }, overrides: { listStories: async () => edition } });
+  t.after(() => h.control.close());
+  h.control.act?.({ type: 'start_briefing' }); await turns();
+  const request = lastRequest(h);
+  assert.deepEqual(request.catalog?.storyIds, order);
+  assert.equal(confirm(h, request, 'stories', { storyCatalogId: request.catalog!.id, renderedStoryIds: order,
+    visibleStoryIds: [order[0]], fullyVisibleStoryIds: [order[0]] }), true);
+  await turns();
+  assert.equal(h.socket.sent.filter(event => event.type === 'session.commentary.append').length, 1);
+});
 
 test('spoken headline requests continue after scrolling and a problem question does not scroll again', async t => {
   const h = await setup({ output: [liveTool('scroll_page', { direction: 'down' })], secondOutput: [liveAnswer('More headlines.')] });

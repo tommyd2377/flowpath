@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { VoicePhase } from '@/components/Waveform';
-import { IDLE_SECONDS, SESSION_SECONDS, HOSTED_SESSION_SECONDS } from './session-config';
+import { IDLE_SECONDS, SESSION_SECONDS } from './session-config';
 import { getInstallationId, loadSelectedHeadline } from './news-storage';
 import { emptyDisplay, ExplorationDisplaySchema, type ExplorationAction, type ExplorationDisplay } from './visual-contracts';
 import { toStoryHeadline } from './story-contracts';
@@ -14,6 +14,11 @@ import { createStartupAudioGuard, monitorLiveAudio, waitForIce } from './gpt-liv
 import { createLiveIdleTimer, liveIdleMessage } from './gpt-live/idle';
 import { DEFAULT_VOICE, type NewsVoice } from './gpt-live/voices';
 import type { LiveTranscript } from './gpt-live/protocol';
+import type { BriefingGuidance } from './briefing-guidance';
+import { BriefingProfileSchema, type BriefingProfile } from './briefing-profile';
+import type { VoiceContinuation } from './voice-continuation';
+import { appendConversation, continuationHeader, conversationContinuation } from './news-conversation';
+import { NewsIssueLog } from './news-issues';
 
 type ResearchStatus = { busy: boolean; message: string; revision: number; catalogPending?: boolean };
 
@@ -31,6 +36,16 @@ type LiveSession = {
   captionUpdate?: Promise<void>;
   setupTimer?: ReturnType<typeof setTimeout>;
   sessionTimer?: ReturnType<typeof setTimeout>;
+  warningTimer?: ReturnType<typeof setTimeout>;
+  deadline?: number;
+  maximumDeadline?: number;
+  canExtend?: boolean;
+  extending?: boolean;
+  interview?: boolean;
+  resuming?: boolean;
+  interviewRequested?: boolean;
+  continuation?: VoiceContinuation;
+  focusedStoryId?: string;
   disconnectTimer?: ReturnType<typeof setTimeout>;
   idle?: ReturnType<typeof createLiveIdleTimer>;
   requested: boolean;
@@ -78,6 +93,16 @@ export function useVoiceSession() {
   const [captionLines, setCaptionLines] = useState<LiveTranscript[]>([]);
   const [captionError, setCaptionError] = useState(false);
   const captionsWanted = useRef(false);
+  const [canContinue, setCanContinue] = useState(false);
+  const [interviewDraft, setInterviewDraft] = useState<BriefingProfile | null>(null);
+  const [timeNotice, setTimeNotice] = useState<'offer' | 'warning' | 'requesting' | 'added' | 'declined' | null>(null);
+  const continuation = useRef<VoiceContinuation | undefined>(undefined);
+  const continuationExpiry = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const [issues] = useState(() => new NewsIssueLog());
+  const discardContinuation = useCallback(() => {
+    continuation.current = undefined; clearTimeout(continuationExpiry.current); setCanContinue(false);
+  }, []);
+  const clearInterviewDraft = useCallback(() => setInterviewDraft(null), []);
   const offline = useRef<AbortController | null>(null);
   const current = useRef<LiveSession | null>(null);
   const enableCaptions = useCallback((enabled: boolean) => {
@@ -102,6 +127,16 @@ export function useVoiceSession() {
   const revision = useRef(0);
 
   const showDisplay = useCallback((value: ExplorationDisplay) => {
+    const answer = current.current?.continuation?.answer;
+    if (answer && answer.storyId === value.headline?.id && !value.insight && !value.research) {
+      value = { ...value, insight: answer.insight ?? null, research: answer.research ?? null };
+    }
+    const session = current.current;
+    if (session?.continuation && value.headline && (value.insight || value.research)) {
+      session.continuation = conversationContinuation(session.continuation.history, session.focusedStoryId, value);
+      // Keep resume only for the initial handshake.
+      delete session.continuation.resume;
+    }
     displayRef.current = value;
     if (mounted.current) setDisplay(value);
   }, []);
@@ -110,6 +145,7 @@ export function useVoiceSession() {
     session.controller.abort();
     clearTimeout(session.setupTimer);
     clearTimeout(session.sessionTimer);
+    clearTimeout(session.warningTimer);
     clearTimeout(session.disconnectTimer);
     session.idle?.close();
     session.stopMonitor?.();
@@ -135,13 +171,20 @@ export function useVoiceSession() {
     return Promise.resolve(true);
   }, []);
 
-  const stop = useCallback((notice = '') => {
+  const stop = useCallback((notice = '', remember = true) => {
     offline.current?.abort();
     offline.current = null;
     const session = current.current;
     current.current = null;
     const stoppedRevision = ++revision.current;
     if (session) {
+      issues.end();
+      if (remember && !session.interview && (session.sdpReady || session.resuming)) {
+        continuation.current = conversationContinuation(session.continuation?.history ?? [], session.focusedStoryId, displayRef.current);
+        clearTimeout(continuationExpiry.current);
+        if (mounted.current) setCanContinue(true);
+        continuationExpiry.current = setTimeout(discardContinuation, 300_000);
+      }
       const disposed = dispose(session);
       // Canceling a restart before it reached the server must keep the prior hangup pending.
       if (session.requested) cleanup.current = disposed;
@@ -159,6 +202,7 @@ export function useVoiceSession() {
         showDisplay({ ...display, pendingPathId: null, storyResearch: { ...display.storyResearch, phase: 'failed', error: 'Research stopped when the conversation ended.' } });
       }
       setSessionActive(false);
+      setTimeNotice(null);
       setCaptionLines([]);
       setCaptionError(false);
       setReadyForReply(false);
@@ -168,18 +212,41 @@ export function useVoiceSession() {
       setInputAnalyser(null);
       setOutputAnalyser(null);
     }
-  }, [dispose, showDisplay]);
+  }, [dispose, showDisplay, discardContinuation, issues]);
+
+  const extend = useCallback(async () => {
+    const session = current.current;
+    if (!session?.canExtend || session.extending || !session.deadline || session.deadline - Date.now() > 30_000 || session.deadline <= Date.now()) return;
+    session.extending = true; session.canExtend = false; setTimeNotice('requesting'); issues.record('extension requested');
+    try {
+      const response = await session.transport.fetch('/api/session/extend', { method: 'POST',
+        headers: { 'X-Voice-Session': session.id, 'X-Voice-Installation': getInstallationId() }, signal: session.controller.signal });
+      const result = await response.json();
+      if (current.current !== session) return;
+      if (!response.ok || result.extended !== true || !Number.isSafeInteger(result.remainingMs) || result.remainingMs <= 0 || result.remainingMs > 330_000) throw new Error();
+      const deadline = Math.min(session.maximumDeadline!, Date.now() + result.remainingMs);
+      if (deadline <= session.deadline) throw new Error();
+      session.deadline = deadline;
+      clearTimeout(session.sessionTimer); clearTimeout(session.warningTimer);
+      session.sessionTimer = setTimeout(() => { if (current.current === session) stop('Voice reached its time limit.'); }, deadline - Date.now());
+      session.warningTimer = setTimeout(() => { if (current.current === session) setTimeNotice('warning'); }, Math.max(0, deadline - Date.now() - 30_000));
+      setTimeNotice('added'); issues.record('extension added');
+    } catch {
+      if (current.current === session) { setTimeNotice('declined'); issues.record('extension declined'); }
+    } finally { session.extending = false; }
+  }, [stop, issues]);
 
   const fail = useCallback((session: LiveSession, notice: string) => {
     if (current.current !== session) return;
+    issues.record('voice error');
     stop();
     if (mounted.current) {
       setPhase('error');
       setMessage(notice);
     }
-  }, [stop]);
+  }, [stop, issues]);
 
-  const start = useCallback(async (headlineId?: string, briefHeadlines = false, voice: NewsVoice = DEFAULT_VOICE) => {
+  const start = useCallback(async (headlineId?: string, briefHeadlines = false, voice: NewsVoice = DEFAULT_VOICE, briefing?: BriefingGuidance) => {
     if (current.current) {
       if (headlineId) {
         const session = current.current;
@@ -210,6 +277,7 @@ export function useVoiceSession() {
     offline.current = null;
     setResearchBusy(false);
     setReadyForReply(false);
+    setTimeNotice(null);
     if (!navigator.mediaDevices?.getUserMedia || !window.RTCPeerConnection || !window.AudioContext) {
       setPhase('error');
       setMessage('This browser cannot start a voice conversation. Try a current browser on localhost or HTTPS.');
@@ -241,7 +309,11 @@ export function useVoiceSession() {
       selectionPending: false,
       desiredHeadlineId: headlineId,
       openingHeadlineId: headlineId,
+      interview: briefing?.mode === 'interview',
+      continuation: briefing?.mode === 'interview' ? undefined : continuation.current ?? { history: [] },
+      resuming: briefing?.mode !== 'interview' && continuation.current?.resume === true,
     };
+    discardContinuation(); setInterviewDraft(null); issues.begin(Boolean(session.interview));
     current.current = session;
     setSessionActive(true);
     revision.current++;
@@ -310,7 +382,17 @@ export function useVoiceSession() {
 
     session.sendSelection = () => {
       if (!alive() || !session.sdpReady || !session.channelReady || session.selectionPending) return;
-      if (!session.desiredHeadlineId && briefHeadlines && !session.briefingRequested) {
+      if (session.interview) {
+        if (!session.interviewRequested) {
+          session.interviewRequested = true;
+          void session.transport.fetch('/api/session/action', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Voice-Session': session.id },
+            body: JSON.stringify({ action: { type: 'start_interview' } }), signal: session.controller.signal })
+            .then(async response => { if (!response.ok) throw new Error(await responseError(response)); })
+            .catch(() => { if (alive()) fail(session, 'The interview could not start. You can set up manually.'); });
+        }
+        return;
+      }
+      if (!session.desiredHeadlineId && briefHeadlines && !session.resuming && !session.briefingRequested) {
         session.briefingRequested = true;
         session.startupAudio?.start();
         session.researchBusy = true;
@@ -393,11 +475,25 @@ export function useVoiceSession() {
             buffer = buffer.slice(end + 2);
             const data = frame.split('\n').filter((line) => line.startsWith('data:')).map((line) => line.slice(5).trimStart()).join('\n');
             if (!data) continue;
-            let event: { type?: string; busy?: boolean; catalogPending?: boolean; error?: boolean; message?: string; revision?: number; headlineId?: string; display?: unknown; fragment?: LiveTranscript };
+            let event: { type?: string; busy?: boolean; catalogPending?: boolean; error?: boolean; message?: string; revision?: number; headlineId?: string; storyId?: string | null; profile?: unknown; display?: unknown; fragment?: LiveTranscript };
             try { event = JSON.parse(data); } catch { continue; }
             if (!event || typeof event !== 'object' || !alive()) continue;
+            if (event.type === 'briefing_draft' && session.interview) {
+              const profile = BriefingProfileSchema.safeParse(event.profile);
+              if (profile.success) { setInterviewDraft(profile.data); stop('', false); }
+              continue;
+            }
+            if (event.type === 'narration' && !session.interview && typeof event.revision === 'number' && event.revision >= session.researchRevision) {
+              session.focusedStoryId = event.storyId ?? undefined;
+              const value = displayRef.current;
+              if (value) showDisplay({ ...value, spotlightStoryId: event.storyId ?? null });
+              continue;
+            }
             if (event.type === 'caption') {
               const fragment = event.fragment;
+              if (!session.interview && fragment && (fragment.role === 'user' || fragment.role === 'assistant') && typeof fragment.delta === 'string') {
+                session.continuation = { ...session.continuation, history: appendConversation(session.continuation?.history ?? [], fragment.role, fragment.delta) };
+              }
               if (captionsWanted.current && fragment && (fragment.role === 'user' || fragment.role === 'assistant')
                 && typeof fragment.delta === 'string' && Number.isFinite(fragment.start_ms) && Number.isFinite(fragment.end_ms)) {
                 setCaptionLines(lines => {
@@ -426,6 +522,7 @@ export function useVoiceSession() {
                 if (!alive()) return;
                 const report = await handleScreenRequest(parsed.data, () => displayRef.current, session.controller.signal);
                 if (!report || !alive()) return;
+                issues.record(report.outcome === 'ok' || report.outcome === 'boundary' ? 'screen action' : 'screen interrupted');
                 await session.transport.fetch('/api/session/screen', {
                   method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Voice-Session': session.id },
                   body: JSON.stringify(report), signal: session.controller.signal,
@@ -478,6 +575,8 @@ export function useVoiceSession() {
       const readiness = await session.transport.fetch('/api/session', { signal: session.controller.signal, cache: 'no-store' });
       if (!readiness.ok) throw new Error(await responseError(readiness));
       const config = await readiness.json();
+      const readyAt = Date.now();
+      session.canExtend = config.canExtend === true && !session.interview;
       if (!config.ready) {
         throw new Error(config.reason === 'cleanup_failed'
           ? 'The previous connection could not be closed. Check the local server before trying again.'
@@ -571,7 +670,9 @@ export function useVoiceSession() {
       const response = await session.transport.fetch('/api/session', {
         method: 'POST',
         headers: { 'Content-Type': 'application/sdp', 'X-Voice-Session': session.id, 'X-Voice-Installation': getInstallationId(),
-          'X-News-Voice': voice, 'X-News-Captions': String(initialCaptions) },
+          'X-News-Voice': voice, 'X-News-Captions': String(initialCaptions), 'X-News-Mode': 'single_card', 'X-News-Story-Limit': '30',
+          ...(briefing ? { 'X-News-Briefing': JSON.stringify(briefing) } : {}),
+          ...(session.continuation ? { 'X-News-Continuation': continuationHeader(session.continuation) } : {}) },
         body: peer.localDescription?.sdp ?? offer.sdp,
         signal: session.controller.signal,
       });
@@ -584,6 +685,8 @@ export function useVoiceSession() {
       const sdp = await response.text();
       if (!alive()) return;
       session.sdpReady = true;
+      session.canExtend ||= response.headers.get('X-Voice-Can-Extend') === 'true' && !session.interview;
+      issues.record('connected');
       if (captionsWanted.current !== initialCaptions) enableCaptions(captionsWanted.current);
       session.screenObserver = observeScreen(() => displayRef.current, (screen, sequence) => session.transport.fetch('/api/session/screen', {
         method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Voice-Session': session.id },
@@ -593,9 +696,16 @@ export function useVoiceSession() {
       await peer.setRemoteDescription({ type: 'answer', sdp });
       if (!alive()) return;
       session.sendSelection?.();
+      const lifetime = Math.max(0, Math.min(SESSION_SECONDS * 1000, typeof config.remainingMs === 'number' && config.remainingMs > 0
+        ? config.remainingMs - (Date.now() - readyAt) : SESSION_SECONDS * 1000));
+      session.deadline = Date.now() + lifetime;
+      session.maximumDeadline = session.deadline + SESSION_SECONDS * 1000;
+      session.warningTimer = setTimeout(() => {
+        if (alive()) { setTimeNotice(session.canExtend ? 'offer' : 'warning'); issues.record('time warning'); }
+      }, Math.max(0, lifetime - 30_000));
       session.sessionTimer = setTimeout(() => {
         if (alive()) stop('A little breather. Tap the wave to start a fresh conversation.');
-      }, (process.env.NEXT_PUBLIC_VOICE_HOSTED === '1' ? HOSTED_SESSION_SECONDS : SESSION_SECONDS) * 1000);
+      }, lifetime);
     } catch (error) {
       if (!alive()) return;
       const name = error instanceof DOMException ? error.name : '';
@@ -610,9 +720,26 @@ export function useVoiceSession() {
               : 'Couldn’t reach the voice service. Check your connection and try again.';
       fail(session, notice);
     }
-  }, [fail, stop, showDisplay, enableCaptions]);
+  }, [fail, stop, showDisplay, enableCaptions, discardContinuation, issues]);
+
+  const finishInterview = useCallback(async () => {
+    const session = current.current;
+    if (!session?.interview || !session.sdpReady || !session.channelReady) return;
+    try {
+      const response = await session.transport.fetch('/api/session/action', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Voice-Session': session.id },
+        body: JSON.stringify({ action: { type: 'finish_interview' } }), signal: session.controller.signal });
+      if (!response.ok) throw new Error(await responseError(response));
+    } catch { if (current.current === session) setMessage('Couldn’t finish the interview. Try again or use manual setup.'); }
+  }, []);
+
+  const dismissNarration = useCallback(() => {
+    if (current.current) current.current.focusedStoryId = undefined;
+    if (displayRef.current?.spotlightStoryId) showDisplay({ ...displayRef.current, spotlightStoryId: null });
+  }, [showDisplay]);
 
   const act = useCallback(async (action: ExplorationAction) => {
+    if (action.type === 'select_story') issues.record('story');
+    if (action.type === 'show_stories') issues.record('headlines');
     const session = current.current;
     if (session && displayRef.current?.walkthrough && session.audio) {
       session.suppressWalkthroughAudio = true; session.audio.muted = true;
@@ -709,7 +836,7 @@ export function useVoiceSession() {
         if (mounted.current) setResearchBusy(false);
       }
     }
-  }, [start, showDisplay]);
+  }, [start, showDisplay, issues]);
 
   const selectStory = useCallback((headlineId: string) => { void act({ type: 'select_story', storyId: headlineId }); }, [act]);
 
@@ -733,19 +860,37 @@ export function useVoiceSession() {
   useEffect(() => {
     mounted.current = true;
     const pagehide = () => stop();
+    const hidden = () => { if (document.hidden && current.current) stop('Voice paused when you left the page.'); };
     const keydown = (event: KeyboardEvent) => {
       if (event.key === 'Escape' && current.current && !document.querySelector('dialog[open]')) stop('Conversation ended. See you in a moment.');
     };
     window.addEventListener('pagehide', pagehide);
+    document.addEventListener('visibilitychange', hidden);
     // Ending microphone capture takes priority over embedded UI keyboard handlers.
     window.addEventListener('keydown', keydown, true);
     return () => {
       mounted.current = false;
       window.removeEventListener('pagehide', pagehide);
+      document.removeEventListener('visibilitychange', hidden);
       window.removeEventListener('keydown', keydown, true);
-      stop();
+      stop('', false); clearTimeout(continuationExpiry.current);
     };
   }, [stop]);
 
-  return { phase, message, inputAnalyser, outputAnalyser, start, stop, selectStory, display, act, sessionActive, researchBusy, readyForReply, captionLines, captionError, enableCaptions };
+  useEffect(() => {
+    if (!sessionActive || !navigator.wakeLock) return;
+    let disposed = false;
+    let lock: WakeLockSentinel | undefined;
+    void navigator.wakeLock.request('screen').then(value => { if (disposed) void value.release(); else lock = value; }).catch(() => {});
+    return () => { disposed = true; void lock?.release().catch(() => {}); };
+  }, [sessionActive]);
+
+  useEffect(() => {
+    if (timeNotice !== 'added') return;
+    const timer = setTimeout(() => setTimeNotice(null), 3000);
+    return () => clearTimeout(timer);
+  }, [timeNotice]);
+
+  return { phase, message, inputAnalyser, outputAnalyser, start, stop, selectStory, display, act, sessionActive, researchBusy, readyForReply, captionLines, captionError, enableCaptions,
+    canContinue, discardContinuation, timeNotice, extend, interviewDraft, clearInterviewDraft, finishInterview, dismissNarration, issues };
 }

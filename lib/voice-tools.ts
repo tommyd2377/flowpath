@@ -132,6 +132,7 @@ export type VoiceControl = {
 };
 
 export type VoiceControlOptions = {
+  storyLimit?: 20 | 30;
   continuation?: import('./voice-continuation').VoiceContinuation;
   briefing?: import('./briefing-guidance').BriefingGuidance;
   callId: string;

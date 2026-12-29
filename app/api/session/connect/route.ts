@@ -10,7 +10,8 @@ import { localRequest } from '@/lib/local-request';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
-export const maxDuration = 300;
+// Covers one explicit five-minute extension plus connection/cleanup margin.
+export const maxDuration = 660;
 
 export async function GET(request: Request) {
   if (process.env.VERCEL !== '1' || !localRequest(request, true)) return new Response(null, { status: 403 });

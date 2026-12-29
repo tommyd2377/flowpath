@@ -50,7 +50,7 @@ xcodebuild -project ios/FlowPathNews.xcodeproj -scheme FlowPathNews -configurati
 - Wait for the briefing to be ready. Confirm that tapping the waveform moves it to the top as the stories appear. Compare **Open up number five** against the actual fifth headline. Try two separate scroll requests, then **Go back**. Check that saying **Hey** alone leaves the page alone.
 - In an ordinary conversation, give a time preference for today. Reopen **Your Briefing** to check that the saved time has stayed the same.
 
-The saved profile lives in a protected app-support directory excluded from backups. Voice interview audio and temporary transcripts are processed by OpenAI. Interview text is excluded from issue reports. The app keeps the first three stories and ranks the remaining headlines on the phone. Only the resulting ID order, preferred depth and available minutes accompany a personalized voice session. Interviews stay capped at five minutes. When the server offers an extension during a news conversation, tap **Add 5 minutes** near 4:30. Check that the story and conversation continue through minute five, then end by minute ten. A quiet minute can trigger the 45-second idle timeout.
+The saved profile lives in a protected app-support directory excluded from backups. Voice interview audio and temporary transcripts are processed by OpenAI. Interview text is excluded from issue reports. The app keeps the first three stories and ranks the remaining headlines from the shared edition of up to 30 stories on the phone. City or region matches receive extra weight, with common metro aliases and related topic matching for profession, interests and goals. Local coverage depends on the available shared stories; no per-user local feed is fetched. Only the resulting ID order, preferred depth and available minutes accompany a personalized voice session. Interviews stay capped at five minutes. When the server offers an extension during a news conversation, tap **Add 5 minutes** near 4:30. Check that the story and conversation continue through minute five, then end by minute ten. A quiet minute can trigger the 45-second idle timeout.
 
 ## Reporting issues
 
@@ -91,3 +91,5 @@ The local test build includes diagnostics through `SWIFT_ACTIVE_COMPILATION_COND
 ## Distribution
 
 See the [release packet](../release/app-store/README.md) and [screenshot procedure](../release/app-store/en-US/screenshots/README.md). An unsigned device build and a simulator run are separate from real-device audio verification, TestFlight and App Review.
+
+The updated News app advertises `storyLimit: 30` in its voice handshake and acknowledges all 30 rendered IDs. The deployed backend defaults older installed clients to a 20-story voice catalog, preserving startup and any valid 20-ID personalized order. Reading can still receive the shared edition of up to 30. Distribute a new app build for the stronger local matching and full 30-story voice experience.

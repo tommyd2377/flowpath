@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { EventSnapshotSchema, HeadlineItemSchema, PossibilityNodeSchema, SourceSchema } from './atlas/contracts';
-import { CuratedStorySchema, StoryCatalogMetadataSchema } from './story-contracts';
+import { CuratedStorySchema, MAX_CURATED_STORIES, StoryCatalogMetadataSchema } from './story-contracts';
 
 export const ExplorationActionSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('select_story'), storyId: z.string().min(8).max(64) }).strict(),
@@ -55,7 +55,7 @@ export const ExplorationDisplaySchema = z.object({
   insight: InsightSchema.nullable(),
   view: z.enum(['stories', 'exploration']),
   revision: z.number().int().nonnegative(),
-  stories: z.array(CuratedStorySchema).max(20).optional(),
+  stories: z.array(CuratedStorySchema).max(MAX_CURATED_STORIES).optional(),
   storyPreview: CuratedStorySchema.optional(),
   storyResearch: z.object({
     phase: z.enum(['gathering', 'mapping', 'failed']),

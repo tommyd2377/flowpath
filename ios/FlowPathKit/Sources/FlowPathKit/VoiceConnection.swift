@@ -102,6 +102,7 @@ public final class VoiceConnection {
         let diagnostics: Bool
         let briefing: [String: Any]?
         let continuation: [String: Any]?
+        let storyLimit: Int?
     }
     private let configuration: Configuration
     private var call: Call?
@@ -137,14 +138,14 @@ public final class VoiceConnection {
         return ["idle", "session_limit", "provider", "transport", "server"].contains(provided) ? provided : "server"
     }
 
-    public func start(installationID: String, voice: String, captions: Bool, newsMode: String? = nil, diagnostics: Bool = false, briefing: [String: Any]? = nil, continuation: [String: Any]? = nil) {
+    public func start(installationID: String, voice: String, captions: Bool, newsMode: String? = nil, diagnostics: Bool = false, briefing: [String: Any]? = nil, continuation: [String: Any]? = nil, storyLimit: Int? = nil) {
         guard call == nil, queued == nil else { return }
         guard UUID(uuidString: installationID) != nil else {
             onError?("The voice installation could not be identified.")
             return
         }
         let next = Start(installationID: installationID.lowercased(), voice: voice, captions: captions,
-                         newsMode: newsMode, diagnostics: diagnostics, briefing: briefing, continuation: continuation)
+                         newsMode: newsMode, diagnostics: diagnostics, briefing: briefing, continuation: continuation, storyLimit: storyLimit)
         if cleanupPending {
             queued = next
             connecting = true
@@ -220,7 +221,7 @@ public final class VoiceConnection {
                 current.requested = true
                 let answer = try await current.socket.request("POST", body: offer, voice: next.voice, captions: next.captions,
                                                               newsMode: next.newsMode, diagnostics: next.diagnostics, briefing: next.briefing,
-                                                              continuation: next.continuation)
+                                                              continuation: next.continuation, storyLimit: next.storyLimit)
                 if (400...499).contains(answer.status) { current.requested = false }
                 try self.check(answer)
                 try Task.checkCancellation()

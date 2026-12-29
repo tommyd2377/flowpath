@@ -1,4 +1,4 @@
-import type { VoiceContinuation } from './voice-continuation';
+import { VoiceContinuationSchema, type VoiceContinuation } from './voice-continuation';
 import { liveSessionConfig, liveSessionId, liveSessionUrl } from './gpt-live/protocol';
 import { DEFAULT_VOICE, isNewsVoice } from './gpt-live/voices';
 import { randomUUID } from 'node:crypto';
@@ -16,6 +16,7 @@ type Session = {
   callId?: string;
   ended: boolean;
   extendable?: boolean;
+  startedAt?: number;
   captions?: boolean;
   diagnostics?: boolean;
   continuity?: boolean;
@@ -184,6 +185,30 @@ export function createSessionService(options: Options) {
       if (!isNewsVoice(voice)) return json({ error: 'Choose an available voice.' }, 400);
       const installationId = request.headers.get('x-voice-installation');
       const singleCard = request.headers.get('x-news-mode') === 'single_card';
+      const rawStoryLimit = request.headers.get('x-news-story-limit');
+      if (rawStoryLimit !== null && (!singleCard || !['20', '30'].includes(rawStoryLimit))) return json({ error: 'Invalid story limit.' }, 400);
+      const storyLimit = rawStoryLimit === '30' ? 30 : 20;
+      if (!options.hostedConnection && request.headers.get('content-type')?.startsWith('application/json')) {
+        try {
+          const reader = request.body?.getReader();
+          if (!reader) return json({ error: 'Invalid voice request.' }, 400);
+          const chunks: Uint8Array[] = []; let size = 0;
+          try {
+            while (true) {
+              const { value, done } = await reader.read(); if (done) break;
+              size += value.length;
+              if (size > 65_536) { await reader.cancel(); return json({ error: 'Voice request too large.' }, 413); }
+              chunks.push(value);
+            }
+          } finally { reader.releaseLock(); }
+          const parsed = z.object({ sdp: z.string().max(32_768), continuation: VoiceContinuationSchema }).strict()
+            .safeParse(JSON.parse(Buffer.concat(chunks).toString('utf8')));
+          if (!parsed.success) return json({ error: 'Invalid continuation.' }, 400);
+          continuation = parsed.data.continuation;
+          const headers = new Headers(request.headers); headers.set('Content-Type', 'application/sdp');
+          request = new Request(request.url, { method: 'POST', headers, body: parsed.data.sdp, signal: request.signal });
+        } catch { return json({ error: 'Invalid voice request.' }, 400); }
+      }
       let briefing: BriefingGuidance | undefined;
       const rawBriefing = request.headers.get('x-news-briefing');
       if (rawBriefing) {
@@ -249,7 +274,7 @@ export function createSessionService(options: Options) {
             installationId: session.installationId,
             onFatal: () => { session.ended = true; void hangup(session); },
             idleTimeoutMs: IDLE_SECONDS * 1000,
-            singleCard, diagnostics, briefing, ...(continuation ? { continuation } : {}),
+            singleCard, storyLimit, diagnostics, briefing, ...(continuation ? { continuation } : {}),
           });
           await session.control.ready;
           if (session.ended || request.signal.aborted) {
@@ -257,7 +282,8 @@ export function createSessionService(options: Options) {
             return json({ error: 'The conversation was canceled.' }, 409);
           }
         }
-        session.extendable = options.hostedConnection && singleCard && briefing?.mode !== 'interview'
+        session.startedAt = Date.now();
+        session.extendable = singleCard && briefing?.mode !== 'interview'
           && durationMs === SESSION_SECONDS * 1000;
         armLimit(session, durationMs);
         return new Response(answer, {
@@ -265,6 +291,7 @@ export function createSessionService(options: Options) {
             'Content-Type': 'application/sdp',
             'Cache-Control': 'no-store',
             'X-Voice-Session': id,
+            ...(!options.hostedConnection && session.extendable ? { 'X-Voice-Can-Extend': 'true' } : {}),
           },
         });
       } catch {
@@ -274,6 +301,19 @@ export function createSessionService(options: Options) {
       } finally {
         request.signal.removeEventListener('abort', onAbort);
       }
+    },
+
+    async EXTEND(request: Request) {
+      if (!localRequest(request, true)) return json({ error: 'Only same-origin local requests are allowed.' }, 403);
+      const session = active;
+      const elapsed = Date.now() - (session?.startedAt ?? 0);
+      if (options.hostedConnection || !session?.extendable || session.ended || session.ending || blocked || !session.control
+          || session.id !== request.headers.get('x-voice-session') || session.installationId !== request.headers.get('x-voice-installation')
+          || elapsed < durationMs - 30_000 || elapsed >= durationMs) return json({ error: 'This session cannot be extended.' }, 409);
+      session.extendable = false;
+      const remainingMs = 2 * durationMs - elapsed;
+      armLimit(session, remainingMs);
+      return json({ ok: true, extended: true, remainingMs });
     },
 
     async DELETE(request: Request) {
@@ -403,7 +443,7 @@ export function createLocalSessionRouter(options: Options) {
   const readiness = createSessionService(options);
   const sessions = new Map<string, { service: ReturnType<typeof createSessionService>; timer: ReturnType<typeof setTimeout> }>();
   let conversation = { instructions: VOICE_INSTRUCTIONS, controlFactory: options.controlFactory };
-  type Operation = 'GET' | 'POST' | 'DELETE' | 'STORY' | 'ACTION' | 'SCREEN' | 'EVENTS';
+  type Operation = 'GET' | 'POST' | 'DELETE' | 'STORY' | 'ACTION' | 'SCREEN' | 'EVENTS' | 'EXTEND';
   async function route(operation: Operation, request: Request) {
     if (!localRequest(request, operation !== 'GET' && operation !== 'EVENTS')) return json({ error: 'Only same-origin local requests are allowed.' }, 403);
     const id = request.headers.get('x-voice-session');
@@ -416,7 +456,7 @@ export function createLocalSessionRouter(options: Options) {
       const timer = setTimeout(() => {
         sessions.delete(id);
         void service.shutdown();
-      }, (SESSION_SECONDS + 30) * 1000);
+      }, (2 * SESSION_SECONDS + 30) * 1000);
       timer.unref?.();
       entry = { service, timer }; sessions.set(id, entry);
     }
@@ -433,6 +473,7 @@ export function createLocalSessionRouter(options: Options) {
     ACTION: (request: Request) => route('ACTION', request),
     SCREEN: (request: Request) => route('SCREEN', request),
     EVENTS: (request: Request) => route('EVENTS', request),
+    EXTEND: (request: Request) => route('EXTEND', request),
     hasActiveSession: (installationId: string) => [...sessions.values()].some(entry => entry.service.hasActiveSession(installationId)),
     updateConversation(next: typeof conversation) {
       conversation = next;

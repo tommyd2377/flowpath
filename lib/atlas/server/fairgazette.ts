@@ -136,17 +136,18 @@ export function createFairGazetteFeed(options: { now?: () => number; fetchImpl?:
     async getHeadlines() {
       const signal = AbortSignal.timeout(8_000);
       const results = await Promise.allSettled(ENDPOINTS.map(endpoint => loadPage(endpoint, fetchImpl, signal)));
-      const pages = results.flatMap(result => result.status === "fulfilled" ? [result.value] : []);
-      if (!pages.length && results[0].status === "rejected") throw results[0].reason;
+      const pages = results.map(result => result.status === "fulfilled" ? result.value : []);
+      if (!pages.some(page => page.length) && results[0].status === "rejected") throw results[0].reason;
       const timestamp = now();
       const seen = new Set<string>();
       const today: FairGazetteCandidate[] = [];
       const earlier: FairGazetteCandidate[] = [];
       // Prioritize complete same-day groups before applying the ranking budget.
-      // Keep the interleaved search order within each set.
+      // Give US publishers two places per round, retaining both worldwide searches.
+      // This changes the candidate mix without additional feed or model requests.
       for (let row = 0; row < 100 && today.length < 90; row++) {
-        for (const page of pages) {
-          const item = candidate(page[row], timestamp);
+        for (const value of [pages[1][row * 2], pages[1][row * 2 + 1], pages[0][row], pages[2][row]]) {
+          const item = candidate(value, timestamp);
           if (!item || seen.has(item.id)) continue;
           seen.add(item.id);
           if (item.reports.every(report => todayReport(report.publishedAt, timestamp))) today.push(item);

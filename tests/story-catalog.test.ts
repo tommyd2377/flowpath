@@ -655,17 +655,17 @@ function edition(dates: number[], start = 0) {
 }
 
 const lastNight = Date.parse("2026-09-05T03:59:59.999Z");
-test("supplements only the gap to 15, keeping all of today's ranked stories up to 20", async t => {
-  for (const count of [0, 1, 12, 14, 15, 16, 19, 20]) {
+test("fills up to 30 current stories, prioritizing today before earlier coverage", async t => {
+  for (const count of [0, 1, 12, 14, 15, 16, 19, 20, 25, 30]) {
     const h = harness(t);
-    const { items, stories } = edition([...Array(count).fill(NOW), ...Array(20 - count).fill(lastNight)]);
+    const { items, stories } = edition([...Array(count).fill(NOW), ...Array(30 - count).fill(lastNight)]);
     h.feed.getHeadlines = async () => feedData(items);
     // The server must enforce the split even if a model returns older stories first.
     const ranking = [...stories.slice(count), ...stories.slice(0, count)];
     h.adapter.operation = async () => ({ status: "completed", output: [], output_parsed: { stories: ranking } });
     const result = await h.service.getStories();
-    assert.deepEqual(result.items.map(i => i.title), stories.slice(0, Math.max(15, count)).map(s => s.title));
-    assert.equal(result.items.filter(i => Date.parse(i.publishedAt!) === lastNight).length, Math.max(0, 15 - count));
+    assert.deepEqual(result.items.map(i => i.title), stories.slice(0, 30).map(s => s.title));
+    assert.equal(result.items.filter(i => Date.parse(i.publishedAt!) === lastNight).length, 30 - count);
     const input = JSON.parse(h.adapter.calls[0].request.input[1].content);
     assert.equal(input.candidates.filter((c: { today: boolean }) => c.today).length, count);
     assert.deepEqual(await h.create().getStories(), result);
@@ -684,10 +684,10 @@ test("counts after grouping, duplicate removal and validation, including mixed-d
   h.feed.getHeadlines = async () => feedData(items);
   h.adapter.operation = async () => ({ status: "completed", output: [], output_parsed: { stories } });
   const result = await h.service.getStories();
-  assert.equal(result.items.length, 15);
-  assert.equal(new Set(result.items.map(i => i.title)).size, 15);
+  assert.equal(result.items.length, 18);
+  assert.equal(new Set(result.items.map(i => i.title)).size, 18);
   assert.equal(result.items.filter(i => i.headlines.every(r => Date.parse(r.publishedAt!) === NOW)).length, 12);
-  assert.deepEqual(result.items.slice(-3).map(i => i.title), [stories[0].title, stories[15].title, stories[16].title]);
+  assert.deepEqual(result.items.slice(-6).map(i => i.title), [stories[0], ...stories.slice(15)].map(s => s.title));
   assert.equal(h.adapter.calls.length, 1);
 });
 
@@ -697,7 +697,7 @@ test("a thin ranking can reuse distinct previously curated coverage, never an ex
   h.feed.getHeadlines = async () => feedData(prior.items);
   h.adapter.operation = async () => ({ status: "completed", output: [], output_parsed: { stories: prior.stories } });
   const first = await h.service.getStories();
-  assert.equal(first.items.length, 15);
+  assert.equal(first.items.length, 19);
   const at = NOW + STORY_CACHE_TTL_MS;
   h.setNow(at);
   const fresh = edition(Array(10).fill(at), 50);
@@ -706,25 +706,25 @@ test("a thin ranking can reuse distinct previously curated coverage, never an ex
   h.feed.getHeadlines = async () => feedData(fresh.items);
   h.adapter.operation = async () => ({ status: "completed", output: [], output_parsed: { stories: fresh.stories } });
   const result = await h.create().getStories();
-  assert.deepEqual(result.items.map(i => i.title), [...fresh.stories, ...prior.stories.slice(3, 8)].map(s => s.title));
+  assert.deepEqual(result.items.map(i => i.title), [...fresh.stories, ...prior.stories.slice(3)].map(s => s.title));
   assert.equal(await h.service.getStoryById(first.items[0].id), null);
   assert.equal(h.adapter.calls.length, 2);
 });
 
-test("midnight allows only 15 earlier stories in cache, stream and outage responses, then drops expired cards", async t => {
+test("midnight retains up to 30 recent stories in cache, stream and outage responses, then drops expired cards", async t => {
   const h = harness(t);
   const midnight = Date.parse("2026-12-21T05:00:00Z");
   const at = midnight - 1;
   h.setNow(at);
-  const { items, stories } = edition(Array(20).fill(at));
+  const { items, stories } = edition(Array(30).fill(at));
   h.feed.getHeadlines = async () => ({ ...feedData(items), fetchedAt: new Date(at).toISOString() });
   h.adapter.operation = async () => ({ status: "completed", output: [], output_parsed: { stories } });
   const first = await h.service.getStories();
-  assert.equal(first.items.length, 20);
+  assert.equal(first.items.length, 30);
   h.setNow(midnight);
   const streamed: StoryCatalogResponse[] = [];
   const cached = await h.create().getStories(undefined, c => streamed.push(c));
-  assert.deepEqual(cached.items, first.items.slice(0, 15));
+  assert.deepEqual(cached.items, first.items);
   assert.deepEqual(streamed, [cached]);
   assert.equal(cached.nextRefreshAt, first.nextRefreshAt);
   assert.deepEqual(await h.create().getStoryById(first.items[0].id), first.items[0]);
@@ -751,13 +751,13 @@ test("ranking across midnight keeps available prior reports without fabricating 
   assert.equal(h.adapter.calls.length, 1);
 });
 
-test("a ranked alternate replaces an expired report during cooldown without another ranking", async t => {
+test("an expired report drops during cooldown while other recent reports remain without another ranking", async t => {
   const h = harness(t);
   const { items, stories } = edition([...Array(14).fill(NOW), NOW - 86_400_000 + 1000, lastNight]);
   h.feed.getHeadlines = async () => feedData(items);
   h.adapter.operation = async () => ({ status: "completed", output: [], output_parsed: { stories } });
   const initial = await h.service.getStories();
-  assert.equal(initial.items.length, 15);
+  assert.equal(initial.items.length, 16);
   assert.equal(initial.items[14].title, stories[14].title);
   h.setNow(NOW + 1000);
   const streamed: StoryCatalogResponse[] = [];

@@ -149,7 +149,10 @@ test("interleaves independent searches, deduplicates groups and shares the deadl
   assert.equal(signals.size, 1);
   assert.equal(result.items.length, 90);
   assert.equal(new Set(result.items.map(item => item.id)).size, 90);
-  assert.deepEqual(result.items.slice(1, 4).map(item => new URL(item.url).pathname), ["/s/page-1-0", "/s/page-2-0", "/s/page-3-0"]);
+  assert.deepEqual(result.items.slice(1, 6).map(item => new URL(item.url).pathname), ["/s/page-2-0", "/s/page-2-1", "/s/page-2-2", "/s/page-1-0", "/s/page-3-0"]);
+  const count = (page: number) => result.items.filter(item => item.url.includes(`/s/page-${page}-`)).length;
+  assert.ok(count(2) > count(1) && count(2) > count(3));
+  assert.ok(count(1) > 0 && count(3) > 0);
 });
 
 test("a failed search does not discard other usable coverage", async () => {

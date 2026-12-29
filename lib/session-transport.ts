@@ -6,6 +6,7 @@ export type SessionTransport = {
 const operations: Record<string, string> = {
   '/api/session/story': 'STORY', '/api/session/action': 'ACTION',
   '/api/session/screen': 'SCREEN', '/api/session/events': 'EVENTS',
+  '/api/session/extend': 'EXTEND',
 };
 
 type SessionTransportOptions = {
@@ -39,7 +40,15 @@ export function createPublicSessionTransport(options: SessionTransportOptions): 
 
 export function createSessionTransport(options: SessionTransportOptions): SessionTransport {
   if (!(options.hosted ?? process.env.NEXT_PUBLIC_VOICE_HOSTED === '1')) {
-    return { fetch: (path, init) => fetch(path, init), close: () => {} };
+    return { fetch: (path, init) => {
+      const headers = new Headers(init?.headers);
+      if (path === '/api/session' && init?.method === 'POST' && headers.has('x-news-continuation')) {
+        const continuation = JSON.parse(headers.get('x-news-continuation')!);
+        headers.delete('x-news-continuation'); headers.set('Content-Type', 'application/json');
+        return fetch(path, { ...init, headers, body: JSON.stringify({ sdp: init.body, continuation }) });
+      }
+      return fetch(path, init);
+    }, close: () => {} };
   }
   const url = new URL('/api/session/connect', window.location.href);
   url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
@@ -131,7 +140,12 @@ export function createSessionTransport(options: SessionTransportOptions): Sessio
         void opened.then(() => {
           if (pending.has(id) && !closed) socket.send(JSON.stringify({
             id, operation, sessionId: options.sessionId, installationId: options.installationId,
-            ...(operation === 'POST' ? { voice: headers.get('x-news-voice') ?? undefined, captions: headers.get('x-news-captions') === 'true' } : {}),
+            ...(operation === 'POST' ? { voice: headers.get('x-news-voice') ?? undefined, captions: headers.get('x-news-captions') === 'true',
+              ...(headers.get('x-news-mode') === 'single_card' ? { newsMode: 'single_card' } : {}),
+              ...(headers.has('x-news-story-limit') ? { storyLimit: Number(headers.get('x-news-story-limit')) } : {}),
+              ...(headers.has('x-news-briefing') ? { briefing: JSON.parse(headers.get('x-news-briefing')!) } : {}),
+              ...(headers.has('x-news-continuation') ? { continuation: JSON.parse(headers.get('x-news-continuation')!) } : {}),
+            } : {}),
             ...(init.body === undefined ? {} : { body: init.body }),
           }));
         }).catch(error => reject(id, error));

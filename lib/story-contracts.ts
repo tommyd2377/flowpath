@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { HeadlineItemSchema, type HeadlineItem } from "./atlas/contracts";
 
-export const MAX_CURATED_STORIES = 20;
+export const MAX_CURATED_STORIES = 30;
 export const CuratedStorySchema = HeadlineItemSchema.extend({
   summary: z.string().min(1).max(500),
   whyItMatters: z.string().max(420),

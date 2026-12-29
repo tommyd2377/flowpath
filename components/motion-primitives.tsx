@@ -50,7 +50,12 @@ export function useSpotlightScroll(grid: RefObject<HTMLDivElement | null>, spotl
         return;
       }
       if (bounds.top < dockBottom + 16 || bounds.bottom > window.innerHeight - 20) {
-        window.scrollBy({ top: bounds.top - dockBottom - 24, behavior: reduced ? 'instant' : 'smooth' });
+        // A card can fit on a small screen while the usual 24px top gap pushes
+        // its last line below the viewport. Spend that gap before clipping it.
+        const targetTop = bounds.height <= window.innerHeight - dockBottom - 8
+          ? Math.max(dockBottom, Math.min(dockBottom + 24, window.innerHeight - bounds.height - 12))
+          : dockBottom + 24;
+        window.scrollBy({ top: bounds.top - targetTop, behavior: reduced ? 'instant' : 'smooth' });
       }
       window.dispatchEvent(new Event('voice-layout'));
     };

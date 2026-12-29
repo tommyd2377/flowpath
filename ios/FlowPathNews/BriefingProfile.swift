@@ -46,27 +46,71 @@ struct BriefingProfile: Codable, Equatable {
                   id.unicodeScalars.allSatisfy({ allowed.contains($0) }), seen.insert(id).inserted else { return nil }
             return id
         }
-        return ["mode": "personalized", "depth": depth, "minutes": minutes, "order": Array(ids.prefix(20))]
+        return ["mode": "personalized", "depth": depth, "minutes": minutes, "order": Array(ids.prefix(30))]
+    }
+
+    // Keep matching and weights in sync with lib/briefing-profile.ts. No profile text leaves this device.
+    private static let excluded = Set("about their there which would could should people understand things news stories world today want more work interested interest like with from that this have live living based city region".components(separatedBy: " "))
+    private static let topicFamilies: [[String]] = [
+        "actor acting film films filmmaker cinema movie movies theater theatre entertainment streaming hollywood",
+        "artist art arts museum museums gallery galleries cultural culture",
+        "musician music musicians concert concerts recording orchestra",
+        "teacher teachers teaching education school schools classroom student students university college",
+        "doctor doctors nurse nurses nursing physician medical medicine healthcare hospital hospitals patient patients",
+        "developer developers programmer programming coding software technology tech computing cybersecurity ai",
+        "scientist scientists science scientific research researcher researchers laboratory discovery",
+        "engineer engineers engineering infrastructure construction transit transportation",
+        "lawyer lawyers attorney attorneys legal law court courts judicial litigation",
+        "entrepreneur entrepreneurs business startup startups retail commerce",
+        "finance financial banking banker banks economy economic markets investment investor investors",
+        "housing rent rents rental renter renters mortgage mortgages property realtor realtors",
+        "climate environment environmental renewable renewables energy solar wind emissions",
+        "journalist journalists journalism media newspaper newspapers publishing publisher publishers",
+        "chef chefs cooking restaurant restaurants food agriculture farming farmer farmers"
+    ].map { $0.components(separatedBy: " ") }
+    private static let metroAliases: [[String]] = [["nyc", "new york", "new york city", "brooklyn", "queens", "manhattan", "bronx", "staten island"], ["san francisco", "sf", "bay area", "oakland", "san jose"], ["los angeles", "hollywood", "long beach"], ["washington dc", "washington d c", "district of columbia"], ["boston", "cambridge massachusetts"]]
+
+    private static func normalized(_ text: String) -> String {
+        text.lowercased().components(separatedBy: CharacterSet.alphanumerics.inverted).filter { !$0.isEmpty }.joined(separator: " ")
+    }
+
+    private static func contains(_ text: String, _ phrase: String) -> Bool {
+        (" " + text + " ").contains(" " + normalized(phrase) + " ")
+    }
+
+    private static func affinity(_ preference: String, _ content: String) -> Int {
+        let value = normalized(preference)
+        let terms = Set(value.components(separatedBy: " ").filter {
+            ($0.count >= 4 || ["ai", "vr", "ux"].contains($0)) && !excluded.contains($0)
+        })
+        let direct = terms.filter { contains(content, $0) }.count
+        let related = topicFamilies.filter { family in
+            family.contains { contains(value, $0) } && family.contains { contains(content, $0) }
+        }.count
+        return min(3, direct * 2 + related)
+    }
+
+    private static func localMatch(_ region: String, _ content: String) -> Bool {
+        let places = region.components(separatedBy: CharacterSet(charactersIn: ",;")).map(normalized).filter { $0.count >= 3 }
+        let aliases = metroAliases.filter { group in group.contains { place in places.contains { contains($0, place) } } }
+        return (places + aliases.flatMap { $0 }.filter { $0.count >= 3 }).contains { contains(content, $0) }
     }
 
     func ordered(_ stories: [[String: Any]]) -> [[String: Any]] {
         let protected = min(3, stories.count)
-        let excluded = Set(["about", "their", "there", "which", "would", "could", "should", "people", "understand", "things", "news", "stories", "world", "today", "want", "more", "work", "interested", "interest", "like", "with", "from", "that", "this", "have"])
-        let inputs = interests + [region, background, perspective]
-        let terms = Set(inputs.flatMap { value in
-            value.lowercased().components(separatedBy: CharacterSet.alphanumerics.inverted)
-                .filter { $0.count >= 4 && !excluded.contains($0) }
-        })
-        guard !terms.isEmpty else { return stories }
-        let ranked = stories.dropFirst(protected).enumerated().sorted { left, right in
-            func score(_ story: [String: Any]) -> Int {
-                let content = ["title", "summary", "whyItMatters"].compactMap { story[$0] as? String }.joined(separator: " ").lowercased()
-                let words = Set(content.components(separatedBy: CharacterSet.alphanumerics.inverted))
-                return terms.intersection(words).count
-            }
-            let a = score(left.element), b = score(right.element)
-            return a == b ? left.offset < right.offset : a > b
-        }.map(\.element)
+        func score(_ story: [String: Any]) -> Int {
+            let content = Self.normalized(["title", "summary", "whyItMatters"].compactMap { story[$0] as? String }.joined(separator: " "))
+            return (Self.localMatch(region, content) ? 24 : 0)
+                + Self.affinity(interests.joined(separator: " "), content) * 4
+                + Self.affinity(background, content) * 3
+                + Self.affinity(perspective, content)
+        }
+        let scored: [(story: [String: Any], index: Int, score: Int)] = stories.dropFirst(protected).enumerated().map {
+            (story: $0.element, index: $0.offset, score: score($0.element))
+        }
+        let ranked = scored.sorted { left, right in
+            left.score == right.score ? left.index < right.index : left.score > right.score
+        }.map { $0.story }
         return Array(stories.prefix(protected)) + ranked
     }
 }

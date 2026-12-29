@@ -2,15 +2,15 @@ import Link from 'next/link';
 import InformationPage, { ContactLink } from '../InformationPage';
 
 export const metadata = {
-  title: 'iPhone Support | FlowPath News',
-  description: 'Get help with the briefing, voice conversations, captions and privacy in FlowPath News for iPhone.',
+  title: 'Support | FlowPath News',
+  description: 'Get help with the briefing, voice conversations, captions and privacy in FlowPath News on the web and iPhone.',
 };
 
 export default function SupportPage() {
   return (
     <InformationPage title="Support">
       <p>Choose a headline to explore the reporting, or tap the waveform to talk through the news.
-        You can interrupt with a question at any time. Tap the waveform again to end the conversation.</p>
+        Choose Read without voice to browse without a microphone. You can interrupt a voice conversation with a question at any time. Tap the waveform again to end the conversation.</p>
 
       <aside>
         <h2>Get help</h2>
@@ -43,17 +43,21 @@ export default function SupportPage() {
       <details>
         <summary>How do I change the voice or turn on captions?</summary>
         <p>End the conversation and tap the voice name at the top. Press play to preview a voice,
-          select a name and tap Done. You can turn on Show live captions here or use the captions
+          select a name and close the picker. App color offers 12 presets and a custom color. About includes Light and Dark appearance. You can turn on Show live captions here or use the captions
           button during a conversation.</p>
       </details>
       <details>
         <summary>Why did the conversation stop?</summary>
-        <p>A conversation lasts up to five minutes. In version 1.1, if <strong>Add 5 minutes</strong> appears
+        <p>A conversation lasts up to five minutes. When the host supports an extension, if <strong>Add 5 minutes</strong> appears
           during the final 30 seconds, tap it once to keep talking in the same conversation
           for up to ten minutes total. About 45 seconds of
           inactivity will still end the call.
-          Leaving the app, a phone call or a lost connection can also interrupt it. If available,
+          Leaving the app or web page, a phone call or a lost connection can also interrupt it. If available,
           tap Continue conversation to use recent context or Start fresh to clear it.</p>
+      </details>
+      <details>
+        <summary>How do I personalize my briefing?</summary>
+        <p>Use the optional voice interview or choose Set up manually. You can edit or delete preferences in About → Your Briefing. Preferences stay on the current iPhone or browser. The first three stories stay in place; broad location, profession, interests and goals help order the remaining stories in the shared edition. Only the resulting order, depth and available time guide personalized news sessions.</p>
       </details>
       <details>
         <summary>Why is refresh unavailable?</summary>

@@ -421,6 +421,14 @@ final class VoiceSocketTests: XCTestCase {
         }
     }
 
+    func testUpdatedNewsClientAdvertisesThirtyStoryCapacity() async throws {
+        let transport = Transport()
+        let socket = try await open(transport)
+        defer { socket.close() }
+        _ = try await socket.request("POST", body: "fixture", newsMode: "single_card", storyLimit: 30)
+        XCTAssertEqual(transport.lastStart["storyLimit"] as? Int, 30)
+    }
+
     func testInterviewUsesDedicatedStartMode() async throws {
         let transport = Transport()
         let socket = try await open(transport)
@@ -1040,6 +1048,35 @@ final class SessionDiagnosticsTests: XCTestCase {
 #endif
 
 final class BriefingProfileTests: XCTestCase {
+    func testLocationProfessionAndInterestsBeyondSharedHeadlines() {
+        let titles = ["Major US decision", "Major world emergency", "Major scientific discovery", "Foreign minister appoints deputy", "Film industry changes streaming contracts", "New York City expands subway service", "Renewable energy pilot begins"]
+        let stories: [[String: Any]] = titles.enumerated().map { ["id": "story-\($0.offset)", "title": $0.element] }
+        var profile = BriefingProfile()
+        profile.region = "NYC"
+        profile.background = "Actor"
+        profile.interests = ["Climate"]
+        let ranked = profile.ordered(stories)
+        XCTAssertEqual(ranked.prefix(3).compactMap { $0["title"] as? String }, Array(titles.prefix(3)))
+        XCTAssertEqual(ranked.dropFirst(3).compactMap { $0["title"] as? String }, [titles[5], titles[6], titles[4], titles[3]])
+        profile.region = "New York"
+        let places: [[String: Any]] = Array(stories.prefix(3)) + [["title": "New Hampshire changes policy"], ["title": "New York expands transit"]]
+        XCTAssertEqual(profile.ordered(places)[3]["title"] as? String, "New York expands transit")
+    }
+
+    func testThirtyStoryPrivateGuidanceAndStableTies() {
+        var profile = BriefingProfile()
+        profile.background = "Teacher"
+        let stories: [[String: Any]] = (0..<30).map { ["id": "story-\($0)", "title": $0 == 29 ? "University changes education funding" : "Development \($0)"] }
+        let ranked = profile.ordered(stories)
+        XCTAssertEqual(ranked[3]["id"] as? String, "story-29")
+        XCTAssertEqual(ranked[4]["id"] as? String, "story-3")
+        let guidance = profile.sessionGuidance(stories: stories)
+        XCTAssertEqual((guidance["order"] as? [String])?.count, 30)
+        XCTAssertEqual(Set(guidance.keys), Set(["mode", "depth", "minutes", "order"]))
+        XCTAssertNil(guidance["background"])
+        XCTAssertEqual(profile.ordered([]).count, 0)
+    }
+
     func testInterviewValidationAndPriority() {
         XCTAssertNil(BriefingProfile.fromInterview(["minutes": 31]))
         guard let profile = BriefingProfile.fromInterview(["interests": ["science"], "depth": "deep", "minutes": 8]) else { return XCTFail() }
