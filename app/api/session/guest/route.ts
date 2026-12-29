@@ -1,5 +1,5 @@
-import { prepareNewsGuest } from '@/lib/news-guest';
+import { prepareWebNewsGuest } from '@/lib/news-guest';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
-export function POST(request: Request) { return prepareNewsGuest(request); }
+export function POST(request: Request) { return prepareWebNewsGuest(request); }

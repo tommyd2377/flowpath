@@ -13,11 +13,11 @@ Ready for the coordinated combined release from this shared checkout. The articl
 - Public issue reports with operational metadata only, no transcripts/audio/titles. User reviews/copies/prepares Mail; no automatic send.
 - Browser wake lock where supported; backgrounding ends voice.
 
-## Extension release constraint
+## Shared voice backend
 
-The web client and local HTTP session service support one explicit five-minute extension in the last 30 seconds. Hosted WebSocket transport sends the existing EXTEND operation and only offers it when readiness advertises canExtend. A short host still warns without offering an impossible extension.
+The website, article selection and saved research remain on Vercel. Current web voice connects directly to the existing Cloud Run News voice service used by iPhone, with one explicit five-minute extension and a ten-minute maximum. This supersedes the interim five-minute-only web fallback, at Tom's explicit request. The legacy Vercel socket handler remains at 300 seconds for older clients; no Vercel upgrade is needed.
 
-The Vercel handler uses `maxDuration = 300` on the existing Hobby plan. The staged 660-second proposal was rejected by the provider; Tom then explicitly approved deploying both sets of changes with five-minute web calls. Actual-deadline checks keep the web extension unavailable. Native Cloud Run voice keeps its existing extension. The coordinating article-selection thread owns the combined commit/push/deployment. No billing, secrets, production environment variables or permission changes are included.
+The browser prepares an anonymous session through the same-origin Vercel guest endpoint. Its Secure/HttpOnly/Strict cookie stays intact; a separate memory-only marker travels in the Cloud Run WebSocket subprotocol, never a URL or cross-site cookie. Cloud Run validates exact first-party production origins for this path. Native clients retain their same-origin cookie path. Markers grant no account authentication. No operator credentials, IAM, billing, environment settings or browser permissions are changed.
 
 ## Final validation
 
@@ -33,8 +33,9 @@ The Vercel handler uses `maxDuration = 300` on the existing Hobby plan. The stag
 
 New web/native clients explicitly advertise 30-story capacity. Older/no-hint voice clients retain a 20-story catalog and can acknowledge it, including personalized ordering from a larger shared pool. Active web voice uses the server-announced order exactly; local profile sorting applies outside that call. The original first three shared headlines remain protected.
 
-The article-selection thread owns the combined commit/push/release using the approved 300-second web handler. Keep billing, credentials and production environment settings unchanged. Live audio/provider behavior remains unverified; the fixture suite establishes client and server logic only.
+The article-selection thread owns the combined commit/push/release using the shared Cloud Run voice backend and compatible 300-second legacy Vercel handler. Keep billing, credentials and production environment settings unchanged. Live audio/provider behavior remains unverified; the fixture suite establishes client and server logic only.
 
-## Coordinated deployment decision
 
-The staged production deployment of combined commit `f85d974` was rejected because the existing Vercel Hobby plan permits a maximum of 300 seconds. Tom explicitly chose "Deploy both sets with five-minute web calls" in the coordinating article-selection thread. The handler therefore uses `maxDuration = 300`; existing deadline checks suppress the web extension on that host. The native Cloud Run voice service keeps its existing extension. No plan, billing, environment, secrets or permission changes are part of this decision.
+## Direct transport validation
+
+The shared transport follow-up passed all 477 mocked unit tests, lint, typecheck and production build. Eighteen focused browser checks passed, including an actual browser WebSocket to the intercepted Cloud Run URL, extension/hangup, parity and 30-story personalization. The earlier complete browser suite passed 94/94, and the native offline suite passed 60/60. Cloud Run integration tests reject foreign origins and invalid markers before any mocked provider call and retain the native guest-cookie path. No live paid API tests were performed.

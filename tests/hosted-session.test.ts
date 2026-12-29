@@ -13,7 +13,7 @@ import { voiceDatabaseClient } from '../lib/voice-database';
 import { StoryCatalogRepository } from '../lib/story-catalog';
 import { claimHostedSession, serveHostedSession } from '../lib/hosted-session';
 import { createSessionService } from '../lib/session-server';
-import { createSessionTransport } from '../lib/session-transport';
+import { createPublicSessionTransport, createSessionTransport } from '../lib/session-transport';
 import { VoiceContinuationSchema } from '../lib/voice-continuation';
 
 // The existing CI uses Node 20; browsers and Node 24 provide this globally.
@@ -21,6 +21,32 @@ globalThis.WebSocket ??= WebSocket as unknown as typeof globalThis.WebSocket;
 
 const offer = 'v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\n';
 const answer = () => Response.json({ session: { id: 'live_mock' }, transport: { type: 'webrtc', sdp: offer } });
+
+test('public browser signaling connects directly to Cloud Run without cross-site cookies or a Vercel socket', async t => {
+  const previous = Object.getOwnPropertyDescriptor(globalThis, 'WebSocket');
+  const connections: { url: string; protocol: string }[] = [];
+  class FakeSocket extends EventTarget {
+    constructor(url: string | URL, protocol: string) { super(); connections.push({ url: String(url), protocol }); queueMicrotask(() => this.dispatchEvent(new Event('open'))); }
+    send(raw: string) {
+      const frame = JSON.parse(raw);
+      queueMicrotask(() => this.dispatchEvent(new MessageEvent('message', { data: JSON.stringify({ id: frame.id, status: 200, body: JSON.stringify({ ready: true, canExtend: true, remainingMs: 300000 }) }) })));
+    }
+    close() { this.dispatchEvent(new Event('close')); }
+  }
+  Object.defineProperty(globalThis, 'WebSocket', { configurable: true, value: FakeSocket });
+  t.after(() => { if (previous) Object.defineProperty(globalThis, 'WebSocket', previous); else Reflect.deleteProperty(globalThis, 'WebSocket'); });
+  const guest = 'a'.repeat(64);
+  const bootstrap: string[] = [];
+  t.mock.method(globalThis, 'fetch', async (path: string, init: RequestInit) => {
+    bootstrap.push(path); assert.equal(init.credentials, 'same-origin');
+    return Response.json({ guest });
+  });
+  const transport = createPublicSessionTransport({ hosted: true, sessionId: randomUUID(), installationId: randomUUID(), onDisconnect() {} });
+  t.after(() => transport.close());
+  assert.equal((await (await transport.fetch('/api/session')).json()).canExtend, true);
+  assert.deepEqual(bootstrap, ['/api/session/guest']);
+  assert.deepEqual(connections, [{ url: 'wss://flowpath-news-voice-317729996674.us-east4.run.app/api/session/connect', protocol: 'flowpath-news-guest-v1.' + guest }]);
+});
 
 test('continuation accepts bounded text and rejects invalid roles, ids and UTF-8 overflow', () => {
   assert.equal(VoiceContinuationSchema.safeParse({ history: [] }).success, true);

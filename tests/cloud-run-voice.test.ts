@@ -44,19 +44,20 @@ test('Cloud Run guest, iPhone socket and Vercel bridge preserve one call and rel
     hasOwnedLease: async (key: string, owner: string) => leases.get(key) === owner,
     releaseLease: async (key: string, owner: string) => { if (leases.get(key) === owner) leases.delete(key); },
   };
-  const data = createVoiceDataClient(async () => 'synthetic', async (url, options) => handleVoiceData(new Request(url, options), {
+  const createData = () => createVoiceDataClient(async () => 'synthetic', async (url, options) => handleVoiceData(new Request(url, options), {
     hosted: true, verify: async request => request.headers.get('authorization') === 'Bearer synthetic', repository,
     exploration: { listStories: async () => ({ items: [{ id: 'story_123' }] }) } as unknown as typeof explorationService,
   }));
+  let data = createData();
   const offer = 'v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\n';
   let starts = 0, hangups = 0;
-  const app = createVoiceServer(() => ({
+  const app = createVoiceServer(() => { data = createData(); return ({
     claim: data.claim,
     service: createSessionService({ hostedConnection: true, apiKey: () => 'dummy', fetch: async url => {
       if (String(url).endsWith('/hangup')) { hangups++; return new Response(null); }
       starts++; return Response.json({ session: { id: 'live_mock' }, transport: { type: 'webrtc', sdp: offer } });
     }, controlFactory: () => ({ ready: Promise.resolve(), close: () => {}, selectStory: () => 1, subscribe: () => () => {} }) }),
-  }), async () => true);
+  }); }, async () => true);
   app.server.listen(0, '127.0.0.1');
   await once(app.server, 'listening');
   t.after(() => app.shutdown());
@@ -97,4 +98,27 @@ test('Cloud Run guest, iPhone socket and Vercel bridge preserve one call and rel
   assert.deepEqual([starts, hangups, leases.size], [1, 1, 0]);
   socket.close();
   await once(socket, 'close');
+
+  const marker = 'flowpath-news-guest-v1.' + 'a'.repeat(64);
+  for (const [webOrigin, protocol] of [['https://foreign.example', marker], ['https://flowpathapp.com', 'invalid'], ['https://flowpathapp.com', undefined]] as const) {
+    const deniedWeb = protocol ? new WebSocket(endpoint, protocol, { headers: { host, origin: webOrigin } })
+      : new WebSocket(endpoint, { headers: { host, origin: webOrigin } });
+    const [failure] = await once(deniedWeb, 'error');
+    assert.match(failure.message, /403/);
+  }
+  assert.equal(starts, 1, 'denied web upgrades never start a provider call');
+  const web = new WebSocket(endpoint, marker, { headers: { host, origin: 'https://flowpathapp.com' } });
+  await once(web, 'open');
+  assert.equal(web.protocol, marker);
+  const webSession = randomUUID();
+  const webRpc = async (operation: string, extra = {}) => {
+    web.send(JSON.stringify({ operation, installationId, sessionId: webSession, id: randomUUID(), ...extra }));
+    return JSON.parse(String((await once(web, 'message'))[0]));
+  };
+  assert.equal(JSON.parse((await webRpc('GET')).body).canExtend, true);
+  assert.equal(starts, 1, 'readiness alone is free of model calls');
+  assert.equal((await webRpc('POST', { newsMode: 'single_card', storyLimit: 30, body: offer })).status, 200);
+  assert.equal((await webRpc('DELETE')).status, 204);
+  assert.deepEqual([starts, hangups, leases.size], [2, 2, 0]);
+  web.close(); await once(web, 'close');
 });

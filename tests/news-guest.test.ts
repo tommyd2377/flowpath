@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { prepareNewsGuest, readNewsGuest } from '../lib/news-guest';
+import { prepareNewsGuest, prepareWebNewsGuest, readNewsGuest } from '../lib/news-guest';
 
 const site = 'https://flowpathapp.com';
 const env = { NODE_ENV: 'test' as const, VERCEL: '1' };
@@ -32,4 +32,15 @@ test('guest preparation is same-origin and reuses a secure browser cookie', () =
   assert.ok(readNewsGuest(request(site, cookie)));
   assert.equal(prepareNewsGuest(request(site, cookie), env).headers.get('set-cookie'), null);
   assert.equal(readNewsGuest(request(site, cookie + '; ' + cookie)), undefined);
+});
+
+test('web signaling gets a separate anonymous marker without exposing or weakening its cookie', async () => {
+  const response = prepareWebNewsGuest(request(site), env);
+  const { guest } = await response.json();
+  assert.match(guest, /^[a-f0-9]{64}$/);
+  const cookie = response.headers.get('set-cookie')!;
+  assert.match(cookie, /Secure; HttpOnly; SameSite=Strict/);
+  assert.ok(!cookie.includes(guest));
+  assert.equal(response.headers.get('cache-control'), 'private, no-store');
+  assert.equal(prepareWebNewsGuest(request('https://foreign.example'), env).status, 403);
 });

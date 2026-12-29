@@ -1,3 +1,5 @@
+import { NEWS_VOICE_ORIGIN } from './local-request';
+
 export type SessionTransport = {
   fetch: (path: string, init?: RequestInit) => Promise<Response>;
   close: () => void;
@@ -14,6 +16,7 @@ type SessionTransportOptions = {
   installationId: string;
   onDisconnect: (reason?: 'session_limit') => void;
   hosted?: boolean;
+  webGuest?: string;
 };
 
 export function createPublicSessionTransport(options: SessionTransportOptions): SessionTransport {
@@ -30,8 +33,10 @@ export function createPublicSessionTransport(options: SessionTransportOptions): 
           method: 'POST', cache: 'no-store', credentials: 'same-origin', signal: controller.signal,
         });
         if (!response.ok) throw new Error('Public voice is temporarily unavailable. You can still explore a story without voice.');
+        const guest = (await response.json()).guest;
+        if (typeof guest !== 'string' || !/^[a-f0-9]{64}$/.test(guest)) throw new Error('Public voice is temporarily unavailable.');
         controller.signal.throwIfAborted();
-        return delegate = createSessionTransport(options);
+        return delegate = createSessionTransport({ ...options, webGuest: guest });
       })();
       return (await setup).fetch(path, init);
     },
@@ -50,9 +55,9 @@ export function createSessionTransport(options: SessionTransportOptions): Sessio
       return fetch(path, init);
     }, close: () => {} };
   }
-  const url = new URL('/api/session/connect', window.location.href);
+  const url = new URL('/api/session/connect', options.webGuest ? NEWS_VOICE_ORIGIN : window.location.href);
   url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
-  const socket = new WebSocket(url);
+  const socket = options.webGuest ? new WebSocket(url, 'flowpath-news-guest-v1.' + options.webGuest) : new WebSocket(url);
   type Pending = {
     resolve: (response: Response) => void;
     reject: (error: Error) => void;

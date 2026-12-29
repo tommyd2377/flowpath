@@ -69,9 +69,9 @@ export default function PrivacyPage() {
         30 days. Retention can vary by feature and configuration, and legal obligations may
         require longer retention.</p>
       <p><a href="https://vercel.com/legal/privacy-policy">Vercel</a> hosts the website,
-        the story service and web voice connections, as well as voice connections for earlier versions of the iPhone app.
+        the story service and voice connections for older web and iPhone clients.
         From version 1.1, <a href="https://cloud.google.com/terms/cloud-privacy-notice">Google Cloud</a> manages
-        voice session connections. Microphone audio goes directly to OpenAI. These providers
+        voice session connections for the current web app and iPhone app. Microphone audio goes directly to OpenAI. These providers
         process technical information such as your IP address, device or browser information
         and request times to deliver and protect the service. Diagnostic log retention depends on the
         provider’s settings. News sources and other sites you open have their own policies.</p>

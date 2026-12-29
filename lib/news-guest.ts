@@ -4,6 +4,15 @@ import { localRequest } from './local-request';
 const GUEST = '__Host-flowpath_news_guest';
 const headers = { 'Cache-Control': 'private, no-store' };
 
+export function prepareWebNewsGuest(request: Request, environment: NodeJS.ProcessEnv = process.env) {
+  const response = prepareNewsGuest(request, environment);
+  if (!response.ok) return response;
+  // A separate, in-memory browser marker avoids exposing the HttpOnly cookie
+  // or depending on cross-site cookies for Cloud Run signaling. Like the
+  // existing anonymous guest cookie, this grants no account authentication.
+  return Response.json({ guest: randomBytes(32).toString('hex') }, { headers: response.headers });
+}
+
 export function readNewsGuest(request: Request): string | undefined {
   const prefix = GUEST + '=';
   const values = (request.headers.get('cookie') ?? '').split(';').map(part => part.trim())

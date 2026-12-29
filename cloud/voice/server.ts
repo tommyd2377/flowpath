@@ -43,6 +43,18 @@ function guestRequest(req: IncomingMessage) {
   if (localRequest(request, true)) return request;
 }
 
+function webGuestRequest(req: IncomingMessage) {
+  const { host, origin } = req.headers;
+  // Browser origins are exact first-party production sites. Keep the native
+  // same-origin, Strict/HttpOnly cookie path unchanged; never allow wildcards,
+  // preview domains, arbitrary cookies, or credentials in a query string.
+  const origins = ['https://flowpathapp.com', 'https://www.flowpathapp.com', 'https://news.flowpathapp.com'];
+  const protocol = req.headers['sec-websocket-protocol'];
+  if (host !== new URL(NEWS_VOICE_ORIGIN).host || !origin || !origins.includes(origin)
+    || typeof protocol !== 'string' || !/^flowpath-news-guest-v1\.[a-f0-9]{64}$/.test(protocol)) return;
+  return true;
+}
+
 export function createVoiceServer(backend = voiceBackend, check = verifyBridge) {
   const sockets = new WebSocketServer({ noServer: true, maxPayload: 65_536, perMessageDeflate: false });
   const sessions = new Set<Promise<void>>();
@@ -66,8 +78,8 @@ export function createVoiceServer(backend = voiceBackend, check = verifyBridge) 
   });
   server.on('upgrade', (req, stream, head) => {
     const request = guestRequest(req);
-    if (draining || req.url !== '/api/session/connect' || !request || !readNewsGuest(request) ||
-        req.headers['sec-websocket-protocol'] || req.method !== 'GET') {
+    const nativeGuest = request && readNewsGuest(request) && !req.headers['sec-websocket-protocol'];
+    if (draining || req.url !== '/api/session/connect' || (!nativeGuest && !webGuestRequest(req)) || req.method !== 'GET') {
       stream.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
       return;
     }
