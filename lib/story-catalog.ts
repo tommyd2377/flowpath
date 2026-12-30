@@ -10,7 +10,7 @@ import { withinReportWindow } from "./atlas/server/report-dates";
 import { resolveGenerationDatabaseConfig } from "./atlas/server/generation-cache";
 import { getAtlasModel, getAtlasResponsesAdapter, resolveAtlasServerMode, type AtlasResponsesAdapter, type AtlasServerMode } from "./atlas/server/openai-client";
 import { NewsSourceRepository, fetchNewsCandidates, type NewsCandidate } from "./atlas/server/newscatcher";
-import { curationFingerprint, RankingFailure, searchBriefing } from "./atlas/server/briefing-search";
+import { BRIEFING_CURATION_VERSION, curationFingerprint, RankingFailure, searchBriefing } from "./atlas/server/briefing-search";
 export { stableStoryId } from "./atlas/server/briefing-search";
 import { FIXTURE_HEADLINES, MAX_CURATED_STORIES, StoryCatalogResponseSchema, type CuratedStory, type StoryCatalogResponse } from "./story-contracts";
 
@@ -23,7 +23,13 @@ export const STORY_RESEARCH_TIMEOUT_MS = 75_000;
 export const STORY_HISTORY_LIMIT = 96;
 // New searches have their own edition namespace; saved coverage remains
 // available during a source migration without bypassing the shared cooldown.
-const CATALOG_VERSION = "voice-stories-v7-newscatcher";
+const CATALOG_VERSION = `voice-stories-v8-national-global:${BRIEFING_CURATION_VERSION}`;
+// Older editions mixed in municipal reporting. Only their explicitly global
+// coverage can serve as a migration fallback; never reintroduce local cards.
+const HISTORY_SCOPE = `(version LIKE ? OR ((version LIKE ? OR version LIKE ?)
+  AND EXISTS (SELECT 1 FROM json_each(payload_json, '$.items') AS item
+    WHERE json_extract(item.value, '$.scope') IN ('global', 'both'))))`;
+const historyVersions = () => [`${CATALOG_VERSION}:%`, 'voice-stories-v7-newscatcher:%', 'voice-stories-v5-report-dates:%'];
 export const SAVED_BRIEFING_MAX_AGE_MS = 72 * 60 * 60 * 1000;
 function logRefreshFailure(stage: string, error: unknown) {
   // Never log raw SDK errors, provider text, feed data, credentials or database URLs.
@@ -170,17 +176,20 @@ export class StoryCatalogRepository {
   async lastSuccessful() {
     await this.initialize();
     const result = await this.client.execute({
-      sql: `SELECT created_at, payload_json FROM voice_story_catalogs
-        WHERE (version LIKE ? OR version LIKE ?)
+      sql: `SELECT version, created_at, payload_json FROM voice_story_catalogs
+        WHERE ${HISTORY_SCOPE}
           AND json_extract(payload_json, '$.curated') = 1
           AND COALESCE(json_extract(payload_json, '$.reusedBriefing'), 0) = 0
           AND json_array_length(payload_json, '$.items') > 0
         ORDER BY created_at DESC, rowid DESC LIMIT 1`,
-      args: [`${CATALOG_VERSION}:%`, "voice-stories-v5-report-dates:%"],
+      args: historyVersions(),
     });
     const row = result.rows[0];
     const catalog = this.parse(row?.payload_json);
-    return catalog ? normalizeSavedCatalog(catalog, Number(row.created_at)) : null;
+    if (!catalog) return null;
+    const eligible = String(row.version).startsWith(`${CATALOG_VERSION}:`)
+      ? catalog : { ...catalog, items: catalog.items.filter(story => story.scope === 'global' || story.scope === 'both') };
+    return normalizeSavedCatalog(eligible, Number(row.created_at));
   }
 
   async refreshState(version: string, owner?: string) {
@@ -213,9 +222,9 @@ export class StoryCatalogRepository {
     await this.initialize();
     // Retain saved-story navigation across the source migration.
     const result = await this.client.execute({
-      sql: `SELECT payload_json FROM voice_story_catalogs WHERE (version LIKE ? OR version LIKE ?) AND instr(payload_json, ?) > 0
+      sql: `SELECT payload_json FROM voice_story_catalogs WHERE (version LIKE ? OR version LIKE ? OR version LIKE ?) AND instr(payload_json, ?) > 0
         ORDER BY created_at DESC, rowid DESC LIMIT 1`,
-      args: [`${CATALOG_VERSION}:%`, "voice-stories-v5-report-dates:%", JSON.stringify(id)],
+      args: [...historyVersions(), JSON.stringify(id)],
     });
     for (const row of result.rows) {
       const story = this.parse(row.payload_json)?.items.find(item => item.id === id);
@@ -250,10 +259,10 @@ export class StoryCatalogRepository {
     statements.push({ sql: `DELETE FROM voice_story_catalogs WHERE id NOT IN
       (SELECT id FROM voice_story_catalogs ORDER BY created_at DESC, rowid DESC LIMIT ?)
       AND id NOT IN (SELECT id FROM voice_story_catalogs
-        WHERE (version LIKE ? OR version LIKE ?) AND json_extract(payload_json, '$.curated') = 1
+        WHERE ${HISTORY_SCOPE} AND json_extract(payload_json, '$.curated') = 1
           AND COALESCE(json_extract(payload_json, '$.reusedBriefing'), 0) = 0
           AND json_array_length(payload_json, '$.items') > 0
-        ORDER BY created_at DESC, rowid DESC LIMIT 1)`, args: [STORY_HISTORY_LIMIT, `${CATALOG_VERSION}:%`, "voice-stories-v5-report-dates:%"] });
+        ORDER BY created_at DESC, rowid DESC LIMIT 1)`, args: [STORY_HISTORY_LIMIT, ...historyVersions()] });
     await this.client.batch(statements, "write");
   }
 }
@@ -460,7 +469,7 @@ function getRepository() {
 }
 // Next can load this module separately for the browser stream and realtime
 // routes. Share their completed catalog refresh within this server process.
-const catalogGlobal = globalThis as typeof globalThis & { flowpathStoryCatalogV8?: ReturnType<typeof createStoryCatalogService> };
-const storyCatalog = catalogGlobal.flowpathStoryCatalogV8 ??= createStoryCatalogService({ repository: getRepository });
+const catalogGlobal = globalThis as typeof globalThis & { flowpathStoryCatalogV9?: ReturnType<typeof createStoryCatalogService> };
+const storyCatalog = catalogGlobal.flowpathStoryCatalogV9 ??= createStoryCatalogService({ repository: getRepository });
 export const getVoiceStories = (signal?: AbortSignal, onUpdate?: (catalog: StoryCatalogResponse) => void) => storyCatalog.getStories(signal, onUpdate);
 export const getVoiceStoryById = (id: string, signal?: AbortSignal) => storyCatalog.getStoryById(id, signal);

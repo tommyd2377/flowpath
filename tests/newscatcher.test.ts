@@ -98,3 +98,9 @@ test('hosted news tables and credit guards use the existing isolated namespace',
     await repository.saveLane('us', reports, NOW);
     assert.equal((await repository.cached(NOW))[0].reports[0].summary, 'voice_news_usage is text, not SQL.');
 });
+
+test('shared retrieval covers substantive subjects without city-specific source lanes',()=>{
+ assert.equal(NEWS_QUERIES.length,10);assert.ok(NEWS_QUERIES.some(l=>l.name==='business'));assert.ok(NEWS_QUERIES.some(l=>l.name==='economics'));assert.ok(NEWS_QUERIES.some(l=>l.name==='technology'));assert.ok(NEWS_QUERIES.some(l=>l.name==='science-health-work'));
+ assert.equal(NEWS_QUERIES.some(l=>/new-york|san-francisco|boston|chicago|washington|us-regional/.test(l.name)),false);
+ assert.equal(NEWS_QUERIES.some(l=>l.sources.some(s=>['gothamist.com','bostonglobe.com','wbez.org','ny1.com','sfchronicle.com'].includes(s))),false);
+});

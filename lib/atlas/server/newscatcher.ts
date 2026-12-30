@@ -13,16 +13,16 @@ export const NEWS_SOURCE_TTL_MS = 60 * 60 * 1000;
 export const NEWS_DAILY_CREDITS = 240;
 export const NEWS_ROLLING_CREDITS = 8000;
 export const NEWS_QUERIES = [
-    { name: 'us-national', q: 'Major US news affecting Americans: government, law, healthcare, jobs, housing and everyday costs', sources: NATIONAL },
-    { name: 'major-world', q: 'Major international developments with consequential US implications, global conflicts, humanitarian emergencies and diplomacy', sources: [...NATIONAL, ...WORLD] },
-    { name: 'science-health-work', q: 'Important science, healthcare, technology, business and employment developments for American professionals', sources: [...NATIONAL, ...INDUSTRY] },
-    { name: 'culture-education', q: 'Consequential arts, culture, film industry, education, schools and university news in the United States', sources: [...NATIONAL, ...INDUSTRY, ...METRO] },
-    { name: 'new-york', q: 'New York City local government housing public transit and community news', sources: ['gothamist.com', 'thecity.nyc', 'ny1.com', 'nytimes.com', 'cbsnews.com'] },
-    { name: 'san-francisco', q: 'San Francisco Bay Area local government housing transit and community news', sources: ['sfchronicle.com', 'calmatters.org', 'kqed.org', 'mercurynews.com', 'cbsnews.com'] },
-    { name: 'boston', q: 'Boston local government housing public transit and community news', sources: ['bostonglobe.com', 'wbur.org', 'boston.com', 'gbh.org', 'cbsnews.com'] },
-    { name: 'chicago', q: 'Chicago local government housing public transit and community news', sources: ['wbez.org', 'chicagotribune.com', 'cbsnews.com'] },
-    { name: 'washington', q: 'Washington DC District of Columbia local government housing transit and community news', sources: ['washingtonpost.com', 'washingtoncitypaper.com', 'cbsnews.com'] },
-    { name: 'us-regional', q: 'Important local and regional US news about housing infrastructure education public health and climate', sources: [...METRO, ...NATIONAL] },
+    { name: 'us-national', q: 'Major national US developments in government, law, public policy and public safety affecting Americans broadly. Exclude municipal news and isolated local incidents.', sources: NATIONAL },
+    { name: 'major-world', q: 'Major world developments in diplomacy, conflict, trade, international institutions and global economic security. Exclude minor foreign local news.', sources: [...NATIONAL, ...WORLD] },
+    { name: 'business', q: 'Consequential national and global business reporting: major companies, industry, competition, manufacturing, corporate strategy and employment. Exclude local business openings.', sources: NATIONAL },
+    { name: 'economics', q: 'Substantive US and global economics: inflation, interest rates, employment, wages, productivity, trade, national housing trends and household costs. Exclude individual property listings.', sources: NATIONAL },
+    { name: 'technology', q: 'Important national and global technology developments: artificial intelligence, semiconductors, software, cybersecurity, privacy and technology regulation.', sources: [...NATIONAL, ...INDUSTRY] },
+    { name: 'science-health-work', q: 'Major scientific discoveries and research findings in medicine, space, biology, physics and climate with broad public significance. Distinguish preliminary research from established findings.', sources: [...NATIONAL, ...INDUSTRY] },
+    { name: 'health-medicine', q: 'Consequential national and global healthcare, medicine, drug development, public health, health insurance and medical regulation. Exclude isolated local incidents.', sources: [...NATIONAL, ...INDUSTRY] },
+    { name: 'markets-finance', q: 'Substantive national and global finance: banking, financial regulation, systemic risk, capital markets and major investment developments. Exclude routine intraday price updates.', sources: ['reuters.com', 'bloomberg.com', 'ft.com', 'wsj.com', 'nytimes.com', 'washingtonpost.com', 'apnews.com'] },
+    { name: 'energy-climate', q: 'National and global developments in energy, climate, infrastructure, supply chains and environmental policy. Local events qualify only when they have demonstrable wider consequences.', sources: [...NATIONAL, ...WORLD, ...INDUSTRY] },
+    { name: 'culture-education', q: 'Substantive national and international reporting on arts, media industries, higher education, culture and society with broad significance. Exclude local events, municipal disputes, celebrity gossip and campus-only incidents.', sources: [...NATIONAL, ...INDUSTRY, ...WORLD] },
 ] as const;
 export const NewsCandidateSchema = z.object({ id: z.string().length(64), url: z.string().url().startsWith('https://'), title: z.string().min(1).max(300), summary: z.string().min(1).max(800), publisher: z.string().min(1).max(100), publishedAt: z.string().datetime({ offset: true }), storyId: z.string().max(128).nullable(), lane: z.string().max(64) }).strict();
 export type NewsCandidate = z.infer<typeof NewsCandidateSchema>;
@@ -193,7 +193,7 @@ export async function fetchNewsCandidates(options: {
     const reports = candidatePool(ordered, now());
     if (!reports.length)
         throw new Error('news_no_current_candidates');
-    const used = cached.filter(c => c.reports.length);
+    const used = cached.filter(c => c.reports.length && NEWS_QUERIES.some(lane => lane.name === c.lane));
     const fetchedAt = Math.min(...used.map(c => c.fetchedAt));
     console.info('[story-catalog] news candidates', JSON.stringify({ reports: reports.length, lanes: used.length, refreshed: claimed, partial }));
     return { reports, fetchedAt, partial };

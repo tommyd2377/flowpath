@@ -11,10 +11,10 @@ import { searchBriefing } from '../lib/atlas/server/briefing-search';
 import { newsHash, type NewsCandidate } from '../lib/atlas/server/newscatcher';
 import { FIXTURE_HEADLINES, briefingStatus, type StoryCatalogResponse } from '../lib/story-contracts';
 const NOW=Date.parse('2026-12-30T13:00:00Z');
-const VERSION=`voice-stories-v7-newscatcher:${DEFAULT_ATLAS_MODEL}`;
+const VERSION=`voice-stories-v8-national-global:newscatcher-national-global-v1:${DEFAULT_ATLAS_MODEL}`;
 const source=(i:number)=>`https://apnews.com/test-event-${i}`;
 const candidates=(at=NOW):NewsCandidate[]=>Array.from({length:30},(_,i)=>({id:newsHash(source(i)),url:source(i),title:`Development ${i}`,summary:'Officials announced a new transit proposal.',publisher:'Associated Press',publishedAt:new Date(at).toISOString(),storyId:null,lane:'us-national'}));
-const story=(i=0)=>({title:`Development ${i}`,summary:'Officials announced a new transit proposal.',whyItMatters:'It could affect travel costs.',scope:'us',reportIds:[`report-${i+1}`]});
+const story=(i=0)=>({title:`Development ${i}`,summary:'Officials announced a new transit proposal.',whyItMatters:'It could affect travel costs.',scope:'us',coverage:'national',reportIds:[`report-${i+1}`]});
 const response=(stories:unknown[]=[story(0),story(1)]):AtlasParsedResponse<unknown>=>({status:'completed',output:[],output_parsed:{stories}});
 class Adapter implements AtlasResponsesAdapter {
  calls:Array<{request:AtlasResponsesRequest;options:AtlasRequestOptions}>=[];
@@ -183,4 +183,14 @@ test('a lead with an overnight supporting report keeps its editorial rank',async
 
 test('oversized multilingual input stops before any curation request',async()=>{
  const adapter=new Adapter(),reports=Array.from({length:120},(_,i)=>({...candidates()[i%30],id:newsHash(String(i)),summary:'界'.repeat(800)}));await assert.rejects(searchBriefing({adapter,reports,model:DEFAULT_ATLAS_MODEL,now:()=>NOW,signal:new AbortController().signal,timeout:1000}),/news_curation_input_too_large/);assert.equal(adapter.calls.length,0);
+});
+
+test('purely local groups are excluded even when their US scope is valid',async t=>{
+ const h=harness(t,new Adapter(async()=>response([{...story(0),title:'Boston neighborhood event',coverage:'local'},story(1),{...story(2),scope:'global',coverage:'global'}])));const result=await h.service.getStories();assert.deepEqual(result.items.map(s=>s.title),['Development 1','Development 2']);assert.equal('coverage' in result.items[0],false,'internal audience classification must not change the client wire contract');
+});
+test('legacy fallback retains broad global reporting and excludes unrelated local cards',async t=>{
+ const h=harness(t,new Adapter(async()=>{throw new Error('outage');}));const headline=(i:number)=>({id:'legacy-'+i,title:i?'Major international development':'Boston neighborhood event',publisher:'AP',publisherUrl:'https://apnews.com',googleNewsUrl:source(i),publishedAt:new Date(NOW).toISOString()});
+ const catalog:StoryCatalogResponse={ok:true,curated:true,complete:true,stale:false,warning:null,fetchedAt:new Date(NOW).toISOString(),briefingUpdatedAt:new Date(NOW).toISOString(),items:[0,1].map(i=>({...headline(i),summary:'Reported development.',whyItMatters:'Potential consequences.',scope:i?'global':'us',headlines:[headline(i)],contextSources:[]}))};
+ await h.repository.claim('legacy',NOW-STORY_CACHE_TTL_MS);await h.repository.finish('legacy',NOW-STORY_CACHE_TTL_MS,'voice-stories-v7-newscatcher:old',catalog);
+ const result=await h.service.getStories();assert.deepEqual(result.items.map(s=>s.title),['Major international development']);assert.equal(result.reusedBriefing,true);assert.equal(result.briefingUpdatedAt,catalog.briefingUpdatedAt);
 });
