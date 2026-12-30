@@ -35,3 +35,7 @@ The serialized curation request is bounded to 160,000 bytes and output to 9,000 
 - [Caching and query quality guidance](https://www.newscatcherapi.com/docs/news/best-practices)
 
 Provider metadata and generated summaries are reporting leads, not independent factual verification. The pilot quality review is recorded separately in newscatcher-quality-review.md. Production claims require a successful integrated live check and observed release verification.
+
+## Boston-area editorial refinement
+
+Reviewing the deployed 24-story edition found credible national coverage but only one Boston-area outage story. The supplied pool also held substantive Greater Boston housing data and a current civic/cultural development. Curation v2 explicitly retains useful local economic, housing, transport, healthcare, education and civic/cultural reporting beyond the shared leads, with a flexible two-to-three distinct developments per represented metro when the reporting supports it. It distinguishes broad housing-market data from single luxury-property anecdotes. The Boston query now covers Greater Boston and Massachusetts state/town policy, commuter transport, healthcare/biotechnology, universities, business and cultural institutions. The request count and free-plan limits are unchanged; no missing local coverage may be invented or padded.
