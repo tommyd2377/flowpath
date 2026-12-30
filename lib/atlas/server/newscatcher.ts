@@ -19,7 +19,7 @@ export const NEWS_QUERIES = [
     { name: 'culture-education', q: 'Consequential arts, culture, film industry, education, schools and university news in the United States', sources: [...NATIONAL, ...INDUSTRY, ...METRO] },
     { name: 'new-york', q: 'New York City local government housing public transit and community news', sources: ['gothamist.com', 'thecity.nyc', 'ny1.com', 'nytimes.com', 'cbsnews.com'] },
     { name: 'san-francisco', q: 'San Francisco Bay Area local government housing transit and community news', sources: ['sfchronicle.com', 'calmatters.org', 'kqed.org', 'mercurynews.com', 'cbsnews.com'] },
-    { name: 'boston', q: 'Consequential Greater Boston and Massachusetts news: housing affordability, MBTA and commuter transport, state and town policy, hospitals and biotechnology, universities, local business and cultural institutions', sources: ['bostonglobe.com', 'wbur.org', 'boston.com', 'gbh.org', 'cbsnews.com'] },
+    { name: 'boston', q: 'Boston local government housing public transit and community news', sources: ['bostonglobe.com', 'wbur.org', 'boston.com', 'gbh.org', 'cbsnews.com'] },
     { name: 'chicago', q: 'Chicago local government housing public transit and community news', sources: ['wbez.org', 'chicagotribune.com', 'cbsnews.com'] },
     { name: 'washington', q: 'Washington DC District of Columbia local government housing transit and community news', sources: ['washingtonpost.com', 'washingtoncitypaper.com', 'cbsnews.com'] },
     { name: 'us-regional', q: 'Important local and regional US news about housing infrastructure education public health and climate', sources: [...METRO, ...NATIONAL] },
