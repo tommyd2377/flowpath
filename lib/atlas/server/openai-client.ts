@@ -12,7 +12,7 @@ export type AtlasResponsesRequest = {
   model: string;
   service_tier: "priority" | "default";
   store: false;
-  reasoning: { effort: "low" };
+  reasoning: { effort: "low" | "medium" | "high" };
   max_output_tokens: number;
   input: Array<{
     role: "system" | "developer" | "user";
@@ -25,7 +25,10 @@ export type AtlasResponsesRequest = {
   safety_identifier?: string;
   tools?: Array<{
     type: "web_search";
-    search_context_size: "low" | "medium";
+    search_context_size: "low" | "medium" | "high";
+    external_web_access?: boolean;
+    filters?: { allowed_domains: string[] };
+    user_location?: { type: "approximate"; country: string };
   }>;
   tool_choice?: "required";
   max_tool_calls?: 1 | 2;
@@ -46,7 +49,7 @@ export type AtlasParsedResponse<T> = {
   output_parsed: T | null;
   output: Array<unknown>;
   incomplete_details?: { reason?: string | null } | null;
-  usage?: { output_tokens: number; output_tokens_details?: { reasoning_tokens: number } };
+  usage?: { input_tokens?: number; input_tokens_details?: { cached_tokens: number }; output_tokens: number; output_tokens_details?: { reasoning_tokens: number } };
   error?: unknown;
   _request_id?: string | null;
 };

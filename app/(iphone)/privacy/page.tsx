@@ -9,7 +9,7 @@ export const metadata = {
 export default function PrivacyPage() {
   return (
     <InformationPage title="Privacy policy">
-      <time dateTime="2026-12-29">Updated December 29, 2026</time>
+      <time dateTime="2026-12-30">Updated December 30, 2026</time>
       <p>Thomas DeVito provides FlowPath News on the web and iPhone, and these help pages. You can browse
         the briefing without an account or microphone access. You decide whether to use AI
         story analysis and voice conversations.</p>
@@ -19,8 +19,7 @@ export default function PrivacyPage() {
         with your selected voice, caption setting and sharing permissions. Voice previews play
         on your phone. The web app saves its identifier, voice, captions, appearance and sharing permissions in browser storage. Web voice previews also play locally.</p>
       <p>The app sends the identifier to FlowPath when it requests the briefing, including before
-        you enable AI features. The briefing is shared across readers. FlowPath uses FairGazette
-        story information and OpenAI to organize a briefing. When you explore a story, FlowPath saves
+        you enable AI features. The briefing is shared across readers. FlowPath uses NewsCatcher to retrieve current news metadata and generated summaries, and OpenAI to organize and rewrite a shared briefing. Your saved profile is not sent to either service for this shared selection. When you explore a story, FlowPath saves
         the headline, selected story and paths you visit in a hosted database under your
         installation identifier so you can continue exploring.</p>
       <p>The optional voice interview uses OpenAI to process what you say. Your saved briefing

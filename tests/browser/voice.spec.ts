@@ -356,7 +356,7 @@ test('mobile layout, footer links, and reduced motion stay usable', async ({ pag
   expect(Math.abs(titleBounds.y + titleBounds.height / 2 - (logoBounds.y + logoBounds.height / 2))).toBeLessThan(2);
   await expect(page.getByRole('button', { name: /^(Start|Continue) conversation$/ }).first()).toBeVisible();
   await expect(page.getByRole('navigation', { name: 'Thomas DeVito’s links' })).toBeVisible();
-  await expect(page.getByRole('link')).toHaveCount(5);
+  await expect(page.getByRole('navigation', { name: 'Thomas DeVito’s links' }).getByRole('link')).toHaveCount(5);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   const heart = page.locator('.heart');
   await expect(heart).toHaveCSS('color', 'rgb(226, 85, 85)');

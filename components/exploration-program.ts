@@ -111,7 +111,7 @@ export function buildExplorationProgram(display: ExplorationDisplay, panel?: New
       researchStrings(research.implications, 4), researchStrings(research.uncertainties, 6), researchSources]);
   }
 
-  const providerReports = providerSources.length && preview ? preview.headlines.map((headline, index) => ({
+  const providerReports = preview ? preview.headlines.map((headline, index) => ({
     id: `publisher-${index}`, title: headline.publisher || 'Publisher', url: headline.googleNewsUrl, domain: new URL(headline.googleNewsUrl).hostname,
   })) : [];
   const credits = providerSources.map((source, index) => ({ ...source, id: `provider-${index}`, domain: new URL(source.url).hostname }));

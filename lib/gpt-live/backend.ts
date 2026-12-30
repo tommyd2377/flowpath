@@ -18,11 +18,9 @@ export function modelContext(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(modelContext);
   if (!value || typeof value !== 'object') return value;
   const input = value as Record<string, unknown>;
-  const isFairGazette = Array.isArray(input.contextSources) && input.contextSources.some(source =>
-    record(source).title === 'FairGazette' && typeof record(source).url === 'string'
-      && /^https:\/\/fairgazette\.com\/s\//.test(record(source).url as string));
+  const isStory = Array.isArray(input.contextSources) && typeof input.summary === "string";
   return Object.fromEntries(Object.entries(input).map(([key, item]) => [
-    key, modelContext(isFairGazette && key === 'headlines' && Array.isArray(item) ? item.slice(0, 5) : item),
+    key, modelContext(isStory && key === 'headlines' && Array.isArray(item) ? item.slice(0, 5) : item),
   ]));
 }
 

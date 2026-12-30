@@ -265,11 +265,11 @@ private struct AboutInformationPage: View {
     }
 
     private static let privacy: [Content] = [
-        .paragraph("Updated December 22, 2026"),
+        .paragraph("Updated December 30, 2026"),
         .paragraph("Thomas DeVito provides FlowPath News for iPhone and these help pages. You can browse the briefing without an account or microphone access. You decide whether to use AI story analysis and voice conversations."),
         .heading("Briefings and story choices"),
         .paragraph("The app creates a random identifier for this installation. Your iPhone stores it along with your selected voice, caption setting and sharing permissions. Voice previews play on your phone."),
-        .paragraph("The app sends the identifier to FlowPath when it requests the briefing, including before you enable AI features. The briefing is shared across readers. FlowPath uses FairGazette story information and OpenAI to organize a briefing. When you explore a story, FlowPath saves the headline, selected story and paths you visit in a hosted database under your installation identifier so you can continue exploring."),
+        .paragraph("The app sends the identifier to FlowPath when it requests the briefing, including before you enable AI features. The briefing is shared across readers. FlowPath uses NewsCatcher to retrieve current news metadata and generated summaries, and OpenAI to organize and rewrite a shared briefing. Your saved profile is not sent to either service for this shared selection. When you explore a story, FlowPath saves the headline, selected story and paths you visit in a hosted database under your installation identifier so you can continue exploring."),
         .paragraph("The optional voice interview uses OpenAI to process what you say. Your saved briefing preferences stay on your iPhone. Your phone uses them to order the stories. For a personalized news conversation, it sends the story order, preferred depth and available time to FlowPath. You can edit or delete your preferences in About → Your Briefing."),
         .heading("AI research and voice"),
         .paragraph("With your permission, FlowPath sends the selected story, paths and relevant context to OpenAI for research, web searches and analysis. A safety identifier derived from your installation helps prevent abuse. Allowing voice also enables story analysis."),

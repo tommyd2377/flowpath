@@ -80,6 +80,7 @@ export default function HeadlineGrid({ headlines, selectedHeadlineId, spotlightS
             const summary = headline.summary && !sameStoryText(headline.summary, headline.title) && !sameStoryText(headline.summary, context)
               ? headline.summary : '';
             return (
+            <motion.div key={headline.id} layout={!reduced} className="headline-entry">
             <motion.button
               layout={!reduced} layoutId={reduced ? undefined : `story-${headline.id}`} data-story-id={headline.id}
               initial={reduced ? false : { opacity: 0, y: 18 }} animate={{ opacity: 1, y: 0, scale: spotlightStoryId === headline.id && !reduced ? 1.025 : 1 }} exit={{ opacity: 0, y: -10 }}
@@ -118,6 +119,10 @@ export default function HeadlineGrid({ headlines, selectedHeadlineId, spotlightS
               </motion.span>}
               <small>{headline.headlines && headline.headlines.length > 1 ? `${headline.headlines.length} reports` : headline.publisher ?? 'News source'} · {formatDate(headline.publishedAt)}</small>
             </motion.button>
+            <a className="headline-source" href={headline.googleNewsUrl} target="_blank" rel="noopener noreferrer" aria-label={`Read source for ${headline.title}`}>
+              Source <ArrowUpRight size={11} aria-hidden="true" />
+            </a>
+            </motion.div>
           ); })}
         {filling && Array.from({ length: Math.max(0, 6 - headlines.length) }, (_, index) => <div key={`pending-${index}`} className="headline-card headline-skeleton" aria-hidden="true" />)}
       </AnimatePresence></motion.div>
